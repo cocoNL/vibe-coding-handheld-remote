@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Web.Script.Serialization;
 
 namespace VibeRemote {
@@ -9,6 +10,7 @@ namespace VibeRemote {
         public VoiceConfig voice { get; set; }
         public WatcherConfig watcher { get; set; }
         public KeyMapConfig keymap { get; set; }
+        public RadialMenuConfig radialMenu { get; set; }
 
         public AppConfig() {
             device = new DeviceConfig();
@@ -16,6 +18,7 @@ namespace VibeRemote {
             voice = new VoiceConfig();
             watcher = new WatcherConfig();
             keymap = new KeyMapConfig();
+            radialMenu = new RadialMenuConfig();
         }
 
         public static AppConfig Load(string path) {
@@ -24,7 +27,7 @@ namespace VibeRemote {
                 Console.WriteLine("[CFG] config file not found, using defaults: " + path);
                 return cfg;
             }
-            string json = File.ReadAllText(path, System.Text.Encoding.UTF8);
+            string json = File.ReadAllText(path, Encoding.UTF8);
             var ser = new JavaScriptSerializer();
             AppConfig loaded = ser.Deserialize<AppConfig>(json);
             if (loaded == null) return cfg;
@@ -39,7 +42,72 @@ namespace VibeRemote {
             }
             if (loaded.keymap == null) loaded.keymap = new KeyMapConfig();
             if (loaded.keymap.bindings == null) loaded.keymap.bindings = new KeyBinding[0];
+            if (loaded.radialMenu == null) loaded.radialMenu = new RadialMenuConfig();
+            if (loaded.radialMenu.wheels == null) loaded.radialMenu.wheels = new RadialWheelConfig[0];
+            for (int i = 0; i < loaded.radialMenu.wheels.Length; i++) {
+                if (loaded.radialMenu.wheels[i] == null) loaded.radialMenu.wheels[i] = new RadialWheelConfig();
+                loaded.radialMenu.wheels[i].EnsureSlots();
+            }
+            if (loaded.radialMenu.longPressMs <= 0) loaded.radialMenu.longPressMs = 3000;
             return loaded;
+        }
+
+        public void Save(string path) {
+            try {
+                var ser = new JavaScriptSerializer();
+                string raw = ser.Serialize(this);
+                string pretty = PrettyPrintJson(raw);
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, pretty + Environment.NewLine, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            } catch (Exception ex) {
+                Console.WriteLine("[CFG] Save failed: " + ex.Message);
+            }
+        }
+
+        private static string PrettyPrintJson(string json) {
+            var sb = new StringBuilder(json.Length * 2);
+            int indent = 0;
+            bool inString = false;
+            bool escape = false;
+            for (int i = 0; i < json.Length; i++) {
+                char c = json[i];
+                if (inString) {
+                    sb.Append(c);
+                    if (escape) { escape = false; }
+                    else if (c == '\\') { escape = true; }
+                    else if (c == '"') { inString = false; }
+                    continue;
+                }
+                if (c == '"') {
+                    inString = true;
+                    sb.Append(c);
+                } else if (c == '{' || c == '[') {
+                    sb.Append(c);
+                    if (i + 1 < json.Length && ((c == '{' && json[i + 1] == '}') || (c == '[' && json[i + 1] == ']'))) {
+                        sb.Append(json[++i]);
+                    } else {
+                        indent++;
+                        sb.Append(Environment.NewLine);
+                        sb.Append(' ', indent * 2);
+                    }
+                } else if (c == '}' || c == ']') {
+                    indent = Math.Max(0, indent - 1);
+                    sb.Append(Environment.NewLine);
+                    sb.Append(' ', indent * 2);
+                    sb.Append(c);
+                } else if (c == ',') {
+                    sb.Append(c);
+                    sb.Append(Environment.NewLine);
+                    sb.Append(' ', indent * 2);
+                } else if (c == ':') {
+                    sb.Append(": ");
+                } else if (!char.IsWhiteSpace(c)) {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
         }
 
         public bool IsConfiguredVoiceApp(string processName) {
@@ -121,18 +189,6 @@ namespace VibeRemote {
         }
     }
 
-    public class WatcherConfig {
-        public string[] targetProcesses { get; set; }
-        public int pollIntervalMs { get; set; }
-        public int disconnectGraceMs { get; set; }
-
-        public WatcherConfig() {
-            targetProcesses = new string[] { "Antigravity", "ChatGPT", "Codex" };
-            pollIntervalMs = 2000;
-            disconnectGraceMs = 15000;
-        }
-    }
-
     public class VoiceActionConfig {
         public string mode { get; set; }
         public string hotkey { get; set; }
@@ -152,6 +208,18 @@ namespace VibeRemote {
         public string stopHotkey { get; set; }
     }
 
+    public class WatcherConfig {
+        public string[] targetProcesses { get; set; }
+        public int pollIntervalMs { get; set; }
+        public int disconnectGraceMs { get; set; }
+
+        public WatcherConfig() {
+            targetProcesses = new string[] { "Antigravity", "ChatGPT", "Codex" };
+            pollIntervalMs = 2000;
+            disconnectGraceMs = 15000;
+        }
+    }
+
     public class KeyMapConfig {
         public bool enabled { get; set; }
         public KeyBinding[] bindings { get; set; }
@@ -166,6 +234,77 @@ namespace VibeRemote {
         public string id { get; set; }
         public string name { get; set; }
         public int vk { get; set; }
+        public int scanCode { get; set; }
         public string hotkey { get; set; }
+    }
+
+    public class RadialMenuConfig {
+        public bool enabled { get; set; }
+        public int toggleVk { get; set; }
+        public int nextWheelVk { get; set; }
+        public bool swallowNextWheelWhenClosed { get; set; }
+        public bool closeAfterSelect { get; set; }
+        public int flashMs { get; set; }
+        public int longPressMs { get; set; }
+        public RadialWheelConfig[] wheels { get; set; }
+
+        public RadialMenuConfig() {
+            enabled = true;
+            toggleVk = 93;       // VK_APPS (Menu key)
+            nextWheelVk = 36;    // VK_HOME (Home / small house key)
+            swallowNextWheelWhenClosed = true;
+            closeAfterSelect = false;
+            flashMs = 150;
+            longPressMs = 3000;
+            wheels = new RadialWheelConfig[0];
+        }
+    }
+
+    public class RadialWheelConfig {
+        public RadialSlotConfig up { get; set; }
+        public RadialSlotConfig right { get; set; }
+        public RadialSlotConfig down { get; set; }
+        public RadialSlotConfig left { get; set; }
+
+        public RadialWheelConfig() {
+            EnsureSlots();
+        }
+
+        public void EnsureSlots() {
+            if (up == null) up = new RadialSlotConfig();
+            if (right == null) right = new RadialSlotConfig();
+            if (down == null) down = new RadialSlotConfig();
+            if (left == null) left = new RadialSlotConfig();
+        }
+
+        public RadialSlotConfig GetSlot(int dir) {
+            EnsureSlots();
+            if (dir == 0) return up;
+            if (dir == 1) return right;
+            if (dir == 2) return down;
+            if (dir == 3) return left;
+            return null;
+        }
+
+        public bool IsCompletelyEmpty() {
+            EnsureSlots();
+            return string.IsNullOrEmpty(up.hotkey) &&
+                   string.IsNullOrEmpty(right.hotkey) &&
+                   string.IsNullOrEmpty(down.hotkey) &&
+                   string.IsNullOrEmpty(left.hotkey);
+        }
+
+        public bool IsCompletelyFull() {
+            EnsureSlots();
+            return !string.IsNullOrEmpty(up.hotkey) &&
+                   !string.IsNullOrEmpty(right.hotkey) &&
+                   !string.IsNullOrEmpty(down.hotkey) &&
+                   !string.IsNullOrEmpty(left.hotkey);
+        }
+    }
+
+    public class RadialSlotConfig {
+        public string hotkey { get; set; }
+        public RadialSlotConfig() { hotkey = ""; }
     }
 }

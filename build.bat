@@ -21,7 +21,7 @@ echo Building VibeRemote.exe...
   /r:System.Windows.Forms.dll ^
   /r:System.Drawing.dll ^
   /out:VibeRemote.exe ^
-  src\Config.cs src\AudioBridge.cs src\InputBridge.cs src\BleAtvvClient.cs src\TrayIcon.cs src\Program.cs
+  src\Config.cs src\AudioBridge.cs src\InputBridge.cs src\BleAtvvClient.cs src\RadialMenuOverlay.cs src\RadialController.cs src\TrayIcon.cs src\Program.cs
 if errorlevel 1 (
     echo Build FAILED: VibeRemote.exe
     exit /b 1

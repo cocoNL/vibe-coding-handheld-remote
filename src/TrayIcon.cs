@@ -20,6 +20,7 @@ namespace VibeRemote {
         private NotifyIcon notifyIcon;
         private ToolStripMenuItem statusItem;
         private Control invoker;
+        private RadialMenuOverlay radialOverlay;
         private Icon iconConnecting;
         private Icon iconReady;
         private Icon iconTalking;
@@ -48,6 +49,7 @@ namespace VibeRemote {
                 Application.EnableVisualStyles();
                 invoker = new Control();
                 invoker.CreateControl();
+                radialOverlay = new RadialMenuOverlay();
 
                 iconConnecting = CreateBadgeIcon(Color.FromArgb(148, 163, 184)); // gray
                 iconReady = CreateBadgeIcon(Color.FromArgb(34, 197, 94));       // green
@@ -118,11 +120,38 @@ namespace VibeRemote {
             } catch { }
         }
 
+        public void ShowRadialState(RadialViewState state, bool freshOpen) {
+            if (stopped || invoker == null || !invoker.IsHandleCreated) return;
+            try {
+                invoker.BeginInvoke((Action)(() => {
+                    if (radialOverlay != null && !radialOverlay.IsDisposed) {
+                        radialOverlay.ShowState(state, freshOpen);
+                    }
+                }));
+            } catch { }
+        }
+
+        public void HideRadialWheel() {
+            if (stopped || invoker == null || !invoker.IsHandleCreated) return;
+            try {
+                invoker.BeginInvoke((Action)(() => {
+                    if (radialOverlay != null && !radialOverlay.IsDisposed) {
+                        radialOverlay.HideWheel();
+                    }
+                }));
+            } catch { }
+        }
+
         public void Stop() {
             stopped = true;
             try {
                 if (invoker != null && invoker.IsHandleCreated) {
                     Action hideAndExit = () => {
+                        if (radialOverlay != null && !radialOverlay.IsDisposed) {
+                            radialOverlay.HideWheel();
+                            radialOverlay.Dispose();
+                            radialOverlay = null;
+                        }
                         if (notifyIcon != null) {
                             notifyIcon.Visible = false;
                             notifyIcon.Dispose();

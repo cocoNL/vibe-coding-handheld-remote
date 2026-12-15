@@ -9,22 +9,31 @@ namespace VibeRemote {
         delegate bool ConsoleCtrlDelegate(int ctrlType);
         [DllImport("kernel32.dll")]
         static extern bool SetConsoleCtrlHandler(ConsoleCtrlDelegate handler, bool add);
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDPIAware();
 
-        enum WorkKind { VoiceStart, VoiceStop, MappedCombo }
+        enum WorkKind { VoiceStart, VoiceStop, MappedKey, RadialKeyEvent, RecordPreview, RecordCaptured, RecordCancelled, RecordAbortClose }
         class WorkItem {
             public WorkKind Kind;
             public ushort[] Combo;
+            public bool IsDown;
+            public RadialKey RKey;
+            public string Text;
         }
 
         public const string StopEventName = "Local\\VibeCodingHandheldRemote_StopEvent";
         public const string ManualExitEventName = "Local\\VibeCodingHandheldRemote_ManualExitEvent";
 
         static AppConfig config;
+        static string loadedConfigPath;
         static AudioDeviceSwitcher switcher;
         static WaveStreamer streamer;
         static RemoteKeyboardHook kbdHook;
         static BleAtvvClient bleClient;
         static TrayIconHost trayIcon;
+        static RadialController radialController;
         static Mutex singleInstanceMutex;
         static EventWaitHandle stopEvent;
         static BlockingCollection<WorkItem> workQueue = new BlockingCollection<WorkItem>();
@@ -39,6 +48,7 @@ namespace VibeRemote {
         static readonly object exitLock = new object();
 
         static int Main(string[] args) {
+            EnablePerMonitorDpiAwareness();
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             Console.Title = "vibe-coding-handheld-remote";
 
@@ -103,7 +113,8 @@ namespace VibeRemote {
             } catch { }
 
             string cfgPath = Path.Combine(baseDir, "config.json");
-            if (!File.Exists(cfgPath)) cfgPath = "config.json";
+            if (!File.Exists(cfgPath)) cfgPath = Path.GetFullPath("config.json");
+            loadedConfigPath = cfgPath;
             config = AppConfig.Load(cfgPath);
 
             Console.WriteLine("===========================================================");
@@ -145,7 +156,7 @@ namespace VibeRemote {
             workerThread.Name = "action-worker";
             workerThread.Start();
 
-            // 4. Start system tray icon (allows clean background usage via start-tray.vbs)
+            // 4. Start system tray icon + radial wheel controller
             trayIcon = new TrayIconHost(baseDir, () => {
                 SignalManualExit();
                 CleanupAndRestore();
@@ -153,7 +164,9 @@ namespace VibeRemote {
             });
             trayIcon.Start();
 
-            // 5. Start keyboard hook (swallow voice key stray HID key + reserved keymap hook)
+            radialController = new RadialController(config, loadedConfigPath, trayIcon, combo => InputBridge.SendComboTap(combo));
+
+            // 5. Start keyboard hook (swallow voice key stray HID key + radial menu + keymap)
             Func<bool> swallowPredicate = null;
             if (config.voice.swallowOnlyInConfiguredApps) {
                 swallowPredicate = () => {
@@ -167,8 +180,16 @@ namespace VibeRemote {
                 config.voice.swallowPowerKey,
                 config.voice.swallowPowerScanCode,
                 config.keymap,
+                config.radialMenu,
+                () => radialController != null && radialController.IsOpen,
+                () => radialController != null && radialController.IsRecordingSlot,
+                (rkey, isDown) => workQueue.Add(new WorkItem { Kind = WorkKind.RadialKeyEvent, RKey = rkey, IsDown = isDown }),
+                preview => workQueue.Add(new WorkItem { Kind = WorkKind.RecordPreview, Text = preview }),
+                captured => workQueue.Add(new WorkItem { Kind = WorkKind.RecordCaptured, Text = captured }),
+                () => workQueue.Add(new WorkItem { Kind = WorkKind.RecordCancelled }),
+                () => workQueue.Add(new WorkItem { Kind = WorkKind.RecordAbortClose }),
                 debugKeys,
-                combo => workQueue.Add(new WorkItem { Kind = WorkKind.MappedCombo, Combo = combo })
+                (combo, isDown) => workQueue.Add(new WorkItem { Kind = WorkKind.MappedKey, Combo = combo, IsDown = isDown })
             );
             kbdHook.Start();
 
@@ -208,8 +229,23 @@ namespace VibeRemote {
                         HandleVoiceStart();
                     } else if (item.Kind == WorkKind.VoiceStop) {
                         HandleVoiceStop();
-                    } else if (item.Kind == WorkKind.MappedCombo && item.Combo != null) {
-                        InputBridge.SendComboTap(item.Combo);
+                    } else if (item.Kind == WorkKind.RadialKeyEvent) {
+                        if (radialController != null) radialController.HandleRadialKey(item.RKey, item.IsDown);
+                    } else if (item.Kind == WorkKind.RecordPreview) {
+                        if (radialController != null) radialController.HandleRecordPreview(item.Text);
+                    } else if (item.Kind == WorkKind.RecordCaptured) {
+                        if (radialController != null) radialController.HandleRecordCaptured(item.Text);
+                    } else if (item.Kind == WorkKind.RecordCancelled) {
+                        if (radialController != null) radialController.HandleRecordCancelled();
+                    } else if (item.Kind == WorkKind.RecordAbortClose) {
+                        if (radialController != null) radialController.HandleRecordAbortClose();
+                    } else if (item.Kind == WorkKind.MappedKey && item.Combo != null && item.Combo.Length > 0) {
+                        if (item.Combo.Length == 1) {
+                            // Forward single-key down/up 1:1 so hold-to-repeat (e.g. Backspace) stops instantly on release
+                            InputBridge.SendSingleKey(item.Combo[0], !item.IsDown);
+                        } else if (item.IsDown) {
+                            InputBridge.SendComboTap(item.Combo);
+                        }
                     }
                 } catch (Exception ex) {
                     Console.WriteLine("[WORKER] Error: " + ex.Message);
@@ -218,6 +254,8 @@ namespace VibeRemote {
         }
 
         static void HandleVoiceStart() {
+            if (radialController != null && radialController.IsOpen) radialController.Close();
+
             activeProcessName = InputBridge.GetForegroundProcessName();
             activeVoiceAction = micOnlyOverride
                 ? new VoiceActionConfig { mode = "mic_only", hotkey = "" }
@@ -275,6 +313,17 @@ namespace VibeRemote {
             if (trayIcon != null) trayIcon.SetStatus(TrayStatus.Ready, "已就绪（按住语音键说话）");
         }
 
+        static void EnablePerMonitorDpiAwareness() {
+            try {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (IntPtr)(-4)
+                if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
+                    SetProcessDPIAware();
+                }
+            } catch {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
+
         static bool OnConsoleCtrl(int ctrlType) {
             CleanupAndRestore();
             Environment.Exit(0);
@@ -297,6 +346,7 @@ namespace VibeRemote {
             try { if (kbdHook != null) kbdHook.Stop(); } catch { }
             try { if (streamer != null) streamer.Stop(); } catch { }
             try { if (switcher != null) switcher.RestoreCapture(); } catch { }
+            try { if (radialController != null) { radialController.Close(); radialController.Dispose(); } } catch { }
             try { if (trayIcon != null) trayIcon.Stop(); } catch { }
             try { if (stopEvent != null) stopEvent.Dispose(); } catch { }
             try { if (singleInstanceMutex != null) { singleInstanceMutex.ReleaseMutex(); singleInstanceMutex.Dispose(); } } catch { }

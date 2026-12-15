@@ -49,7 +49,38 @@
     "disconnectGraceMs": 15000
   },
   "keymap": {
-    "enabled": false,
-    "bindings": []
+    "enabled": true,
+    "bindings": [
+      {
+        "id": "power",
+        "name": "电源键",
+        "vk": 255,
+        "scanCode": 94,
+        "hotkey": "BACKSPACE"
+      }
+    ]
+  },
+  "radialMenu": {
+    "enabled": true,
+    "toggleVk": 93,
+    "nextWheelVk": 36,
+    "swallowNextWheelWhenClosed": true,
+    "closeAfterSelect": false,
+    "flashMs": 150,
+    "longPressMs": 3000,
+    "wheels": [
+      {
+        "up":    { "hotkey": "LCTRL+A" },
+        "right": { "hotkey": "LCTRL+C" },
+        "down":  { "hotkey": "LCTRL+V" },
+        "left":  { "hotkey": "LCTRL+Z" }
+      },
+      {
+        "up":    { "hotkey": "LCTRL+X" },
+        "right": { "hotkey": "LCTRL+Y" },
+        "down":  { "hotkey": "LCTRL+S" },
+        "left":  { "hotkey": "" }
+      }
+    ]
   }
 }
