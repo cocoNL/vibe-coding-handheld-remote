@@ -7,12 +7,14 @@ namespace VibeRemote {
         public DeviceConfig device { get; set; }
         public AudioConfig audio { get; set; }
         public VoiceConfig voice { get; set; }
+        public WatcherConfig watcher { get; set; }
         public KeyMapConfig keymap { get; set; }
 
         public AppConfig() {
             device = new DeviceConfig();
             audio = new AudioConfig();
             voice = new VoiceConfig();
+            watcher = new WatcherConfig();
             keymap = new KeyMapConfig();
         }
 
@@ -31,9 +33,25 @@ namespace VibeRemote {
             if (loaded.voice == null) loaded.voice = new VoiceConfig();
             if (loaded.voice.defaultAction == null) loaded.voice.defaultAction = new VoiceActionConfig();
             if (loaded.voice.apps == null) loaded.voice.apps = new AppVoiceRule[0];
+            if (loaded.watcher == null) loaded.watcher = new WatcherConfig();
+            if (loaded.watcher.targetProcesses == null || loaded.watcher.targetProcesses.Length == 0) {
+                loaded.watcher.targetProcesses = new string[] { "Antigravity", "ChatGPT", "Codex" };
+            }
             if (loaded.keymap == null) loaded.keymap = new KeyMapConfig();
             if (loaded.keymap.bindings == null) loaded.keymap.bindings = new KeyBinding[0];
             return loaded;
+        }
+
+        public bool IsConfiguredVoiceApp(string processName) {
+            if (string.IsNullOrEmpty(processName) || voice == null || voice.apps == null) return false;
+            for (int i = 0; i < voice.apps.Length; i++) {
+                AppVoiceRule rule = voice.apps[i];
+                if (rule != null && !string.IsNullOrEmpty(rule.process) &&
+                    string.Equals(rule.process, processName, StringComparison.OrdinalIgnoreCase)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public VoiceActionConfig ResolveVoiceAction(string processName) {
@@ -87,13 +105,27 @@ namespace VibeRemote {
 
     public class VoiceConfig {
         public int swallowVoiceHidVk { get; set; }
+        public bool swallowOnlyInConfiguredApps { get; set; }
         public VoiceActionConfig defaultAction { get; set; }
         public AppVoiceRule[] apps { get; set; }
 
         public VoiceConfig() {
             swallowVoiceHidVk = 116; // VK_F5
+            swallowOnlyInConfiguredApps = true;
             defaultAction = new VoiceActionConfig();
             apps = new AppVoiceRule[0];
+        }
+    }
+
+    public class WatcherConfig {
+        public string[] targetProcesses { get; set; }
+        public int pollIntervalMs { get; set; }
+        public int disconnectGraceMs { get; set; }
+
+        public WatcherConfig() {
+            targetProcesses = new string[] { "Antigravity", "ChatGPT", "Codex" };
+            pollIntervalMs = 2000;
+            disconnectGraceMs = 15000;
         }
     }
 

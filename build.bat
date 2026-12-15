@@ -22,11 +22,23 @@ echo Building VibeRemote.exe...
   /r:System.Drawing.dll ^
   /out:VibeRemote.exe ^
   src\Config.cs src\AudioBridge.cs src\InputBridge.cs src\BleAtvvClient.cs src\TrayIcon.cs src\Program.cs
-
 if errorlevel 1 (
-    echo Build FAILED.
+    echo Build FAILED: VibeRemote.exe
     exit /b 1
 )
 
-echo Build OK: VibeRemote.exe
+echo Building VibeWatcher.exe...
+"%CSC%" /nologo /target:winexe /platform:x64 /codepage:65001 ^
+  /r:"%WINMD%\Windows.Devices.winmd" ^
+  /r:"%WINMD%\Windows.Foundation.winmd" ^
+  /r:"%RUNTIME%" ^
+  /r:System.Web.Extensions.dll ^
+  /out:VibeWatcher.exe ^
+  src\Config.cs src\Watcher.cs
+if errorlevel 1 (
+    echo Build FAILED: VibeWatcher.exe
+    exit /b 1
+)
+
+echo Build OK: VibeRemote.exe + VibeWatcher.exe
 endlocal

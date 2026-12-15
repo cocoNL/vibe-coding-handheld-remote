@@ -122,14 +122,20 @@ namespace VibeRemote {
             stopped = true;
             try {
                 if (invoker != null && invoker.IsHandleCreated) {
-                    invoker.BeginInvoke((Action)(() => {
+                    Action hideAndExit = () => {
                         if (notifyIcon != null) {
                             notifyIcon.Visible = false;
                             notifyIcon.Dispose();
                             notifyIcon = null;
                         }
                         if (appContext != null) appContext.ExitThread();
-                    }));
+                    };
+                    if (invoker.InvokeRequired) {
+                        invoker.BeginInvoke(hideAndExit);
+                        if (uiThread != null) uiThread.Join(400);
+                    } else {
+                        hideAndExit();
+                    }
                 }
             } catch { }
         }

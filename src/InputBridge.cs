@@ -210,6 +210,7 @@ namespace VibeRemote {
         const uint LLKHF_LOWER_IL_INJECTED = 0x02;
 
         private readonly int swallowVk;
+        private readonly Func<bool> shouldSwallowVoiceKey;
         private readonly bool debugKeys;
         private readonly Dictionary<int, ushort[]> keyBindings = new Dictionary<int, ushort[]>();
         private readonly Action<ushort[]> onMappedKey;
@@ -219,8 +220,9 @@ namespace VibeRemote {
         private uint pumpThreadId;
         private Thread pumpThread;
 
-        public RemoteKeyboardHook(int swallowVoiceHidVk, KeyMapConfig keymap, bool debugKeysMode, Action<ushort[]> mappedKeyCallback) {
+        public RemoteKeyboardHook(int swallowVoiceHidVk, Func<bool> swallowPredicate, KeyMapConfig keymap, bool debugKeysMode, Action<ushort[]> mappedKeyCallback) {
             swallowVk = swallowVoiceHidVk;
+            shouldSwallowVoiceKey = swallowPredicate;
             debugKeys = debugKeysMode;
             onMappedKey = mappedKeyCallback;
 
@@ -288,8 +290,11 @@ namespace VibeRemote {
                     }
 
                     if (swallowVk > 0 && (int)k.vkCode == swallowVk) {
-                        if (debugKeys && isDown) Console.WriteLine("[HOOK] Swallowed voice HID key VK=0x" + k.vkCode.ToString("X2"));
-                        return (IntPtr)1; // swallow remote voice key stray HID key
+                        bool shouldSwallow = (shouldSwallowVoiceKey == null) || shouldSwallowVoiceKey();
+                        if (shouldSwallow) {
+                            if (debugKeys && isDown) Console.WriteLine("[HOOK] Swallowed voice HID key VK=0x" + k.vkCode.ToString("X2"));
+                            return (IntPtr)1; // swallow remote voice key stray HID key
+                        }
                     }
 
                     ushort[] mappedCombo;

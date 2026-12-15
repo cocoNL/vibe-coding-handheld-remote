@@ -16,6 +16,9 @@ namespace VibeRemote {
             public ushort[] Combo;
         }
 
+        public const string StopEventName = "Local\\VibeCodingHandheldRemote_StopEvent";
+        public const string ManualExitEventName = "Local\\VibeCodingHandheldRemote_ManualExitEvent";
+
         static AppConfig config;
         static AudioDeviceSwitcher switcher;
         static WaveStreamer streamer;
@@ -23,6 +26,7 @@ namespace VibeRemote {
         static BleAtvvClient bleClient;
         static TrayIconHost trayIcon;
         static Mutex singleInstanceMutex;
+        static EventWaitHandle stopEvent;
         static BlockingCollection<WorkItem> workQueue = new BlockingCollection<WorkItem>();
         static ConsoleCtrlDelegate ctrlHandlerRef;
 
@@ -42,6 +46,7 @@ namespace VibeRemote {
             bool debugKeys = false;
             bool listAudio = false;
             bool restoreAudio = false;
+            bool stopRunning = false;
 
             for (int i = 0; i < args.Length; i++) {
                 string a = args[i].ToLowerInvariant();
@@ -49,7 +54,13 @@ namespace VibeRemote {
                 else if (a == "--debug-keys") debugKeys = true;
                 else if (a == "--list-audio") listAudio = true;
                 else if (a == "--restore-speaker" || a == "--restore-audio") restoreAudio = true;
+                else if (a == "--stop") stopRunning = true;
                 else if (a == "--mic-only") micOnlyOverride = true;
+            }
+
+            if (stopRunning) {
+                SignalStopRunningInstance();
+                return 0;
             }
 
             if (listAudio) {
@@ -70,6 +81,19 @@ namespace VibeRemote {
                 Console.WriteLine("[INFO] VibeRemote is already running.");
                 return 0;
             }
+
+            // Set up graceful external stop signal (used by VibeWatcher and stop.bat)
+            stopEvent = new EventWaitHandle(false, EventResetMode.ManualReset, StopEventName);
+            stopEvent.Reset();
+            var stopListener = new Thread(() => {
+                stopEvent.WaitOne();
+                Console.WriteLine("[IPC] Graceful stop signal received.");
+                CleanupAndRestore();
+                Environment.Exit(0);
+            });
+            stopListener.IsBackground = true;
+            stopListener.Name = "ipc-stop-listener";
+            stopListener.Start();
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             try {
@@ -123,14 +147,23 @@ namespace VibeRemote {
 
             // 4. Start system tray icon (allows clean background usage via start-tray.vbs)
             trayIcon = new TrayIconHost(baseDir, () => {
+                SignalManualExit();
                 CleanupAndRestore();
                 Environment.Exit(0);
             });
             trayIcon.Start();
 
             // 5. Start keyboard hook (swallow voice key stray HID key + reserved keymap hook)
+            Func<bool> swallowPredicate = null;
+            if (config.voice.swallowOnlyInConfiguredApps) {
+                swallowPredicate = () => {
+                    string fg = InputBridge.GetForegroundProcessName();
+                    return config.IsConfiguredVoiceApp(fg);
+                };
+            }
             kbdHook = new RemoteKeyboardHook(
                 config.voice.swallowVoiceHidVk,
+                swallowPredicate,
                 config.keymap,
                 debugKeys,
                 combo => workQueue.Add(new WorkItem { Kind = WorkKind.MappedCombo, Combo = combo })
@@ -263,7 +296,29 @@ namespace VibeRemote {
             try { if (streamer != null) streamer.Stop(); } catch { }
             try { if (switcher != null) switcher.RestoreCapture(); } catch { }
             try { if (trayIcon != null) trayIcon.Stop(); } catch { }
+            try { if (stopEvent != null) stopEvent.Dispose(); } catch { }
             try { if (singleInstanceMutex != null) { singleInstanceMutex.ReleaseMutex(); singleInstanceMutex.Dispose(); } } catch { }
+        }
+
+        static void SignalManualExit() {
+            try {
+                using (var ev = new EventWaitHandle(false, EventResetMode.ManualReset, ManualExitEventName)) {
+                    ev.Set();
+                }
+            } catch { }
+        }
+
+        static void SignalStopRunningInstance() {
+            try {
+                using (var ev = EventWaitHandle.OpenExisting(StopEventName)) {
+                    ev.Set();
+                    Console.WriteLine("[IPC] Sent stop signal to VibeRemote.");
+                }
+            } catch (WaitHandleCannotBeOpenedException) {
+                Console.WriteLine("[IPC] No running VibeRemote instance found.");
+            } catch (Exception ex) {
+                Console.WriteLine("[IPC] Stop signal failed: " + ex.Message);
+            }
         }
 
         static void PrintAudioEndpoints() {
