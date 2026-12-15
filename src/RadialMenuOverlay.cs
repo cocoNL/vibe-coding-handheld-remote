@@ -713,7 +713,7 @@ namespace VibeRemote {
                     { "短按菜单键", "关闭轮盘" },
                     { "长按菜单 " + holdStr, "新增轮盘（需填满）" }
                 };
-                footNote = "空新轮盘离开时自动删除";
+                footNote = "空轮盘离开时自动删除";
             } else {
                 title = "操作提示";
                 rows = new string[,] {

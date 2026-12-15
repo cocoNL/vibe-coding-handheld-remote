@@ -30,16 +30,14 @@ namespace VibeRemote {
         private RadialDir highlightDir = RadialDir.None;
         private string toastText = "";
 
-        // Index of a newly added wheel that has not yet been "left" (-1 if none)
-        private int transientNewWheelIndex = -1;
-
-        // 3-second hold tracking
+        // 1.5-second hold tracking
         private int activeHoldSeq;
         private RadialKey activeHoldKey;
         private HoldActionKind activeHoldKind = HoldActionKind.None;
         private RadialDir activeHoldDir = RadialDir.None;
         private DateTime activeHoldStartUtc;
         private bool activeHoldFired;
+        private bool activeHoldProgressShown;
         private float activeHoldProgress;
         private Timer holdTimer;
 
@@ -60,12 +58,15 @@ namespace VibeRemote {
                     var w = config.radialMenu.wheels[i];
                     if (w != null) {
                         w.EnsureSlots();
-                        wheels.Add(w);
+                        if (!w.IsCompletelyEmpty()) wheels.Add(w);
                     }
                 }
             }
             if (wheels.Count == 0) {
                 wheels.Add(new RadialWheelConfig());
+            }
+            if (config.radialMenu != null && config.radialMenu.wheels != null && wheels.Count != config.radialMenu.wheels.Length) {
+                SaveConfigLocked();
             }
 
             holdTimer = new Timer(OnHoldTimerTick, null, Timeout.Infinite, Timeout.Infinite);
@@ -126,7 +127,6 @@ namespace VibeRemote {
                         recordingPreview = "";
                         highlightDir = RadialDir.None;
                         toastText = "";
-                        transientNewWheelIndex = -1;
                         isOpen = true;
                         RenderLocked(true);
                         Console.WriteLine("[WHEEL] Opened (1/" + wheels.Count + ")");
@@ -134,15 +134,15 @@ namespace VibeRemote {
                         // Normal Mode: Menu immediately closes wheel
                         CloseLocked();
                     } else {
-                        // Edit Mode: short press closes wheel; long press >= 3s adds new empty wheel if all full
+                        // Edit Mode: short press closes wheel; long press >= 1.5s adds new empty wheel if all full
                         StartHoldLocked(RadialKey.Menu, HoldActionKind.AddWheel, RadialDir.None);
                     }
                 } else {
                     // KeyUp
                     if (isOpen && isEditMode && activeHoldKey == RadialKey.Menu) {
-                        bool fired = activeHoldFired;
+                        bool treatAsShort = ShouldTriggerShortPressOnReleaseLocked();
                         CancelHoldLocked();
-                        if (!fired) {
+                        if (treatAsShort) {
                             // Short press Menu in Edit Mode -> close wheel & exit Edit Mode
                             CloseLocked();
                         } else {
@@ -158,16 +158,17 @@ namespace VibeRemote {
                 if (!isOpen) return;
 
                 if (isDown) {
-                    // In both Normal & Edit modes: short press switches wheel, long press >= 3s toggles Edit Mode
+                    // In both Normal & Edit modes: short press switches wheel, long press >= 1.5s toggles Edit Mode
                     StartHoldLocked(RadialKey.Home, HoldActionKind.ToggleEdit, RadialDir.None);
                 } else {
                     if (activeHoldKey == RadialKey.Home) {
-                        bool fired = activeHoldFired;
+                        bool treatAsShort = ShouldTriggerShortPressOnReleaseLocked();
                         CancelHoldLocked();
-                        if (!fired) {
-                            // Short press Home -> cycle to next wheel (cleaning up empty new wheel if leaving it)
+                        if (treatAsShort) {
+                            // Short press Home (released before progress bar appeared) -> cycle to next wheel
                             SwitchToNextWheelLocked();
                         } else {
+                            // Released after progress bar appeared (or after long-press fired) -> no-op
                             RenderLocked(false);
                         }
                     }
@@ -204,14 +205,14 @@ namespace VibeRemote {
                         ScheduleClearHighlight(seq, currentWheelIndex, flashMs);
                     }
                 } else {
-                    // Edit Mode (not recording): short press enters slot recording; long press >= 3s clears slot
+                    // Edit Mode (not recording): short press enters slot recording; long press >= 1.5s clears slot
                     if (isDown) {
                         StartHoldLocked(key, HoldActionKind.ClearSlot, dir);
                     } else {
                         if (activeHoldKey == key) {
-                            bool fired = activeHoldFired;
+                            bool treatAsShort = ShouldTriggerShortPressOnReleaseLocked();
                             CancelHoldLocked();
-                            if (!fired) {
+                            if (treatAsShort) {
                                 // Short press -> enter keyboard recording for this sector
                                 recordingDir = dir;
                                 recordingPreview = "";
@@ -282,6 +283,18 @@ namespace VibeRemote {
             Close();
         }
 
+        private double GetProgressShowThresholdMsLocked() {
+            int longMs = (config.radialMenu != null && config.radialMenu.longPressMs > 0) ? config.radialMenu.longPressMs : 1500;
+            return Math.Min(300.0, longMs * 0.25);
+        }
+
+        // Only counts as a short press if released BEFORE the progress ring appeared (and before long-press threshold).
+        private bool ShouldTriggerShortPressOnReleaseLocked() {
+            if (activeHoldFired || activeHoldProgressShown) return false;
+            double elapsedMs = (DateTime.UtcNow - activeHoldStartUtc).TotalMilliseconds;
+            return elapsedMs < GetProgressShowThresholdMsLocked();
+        }
+
         private void StartHoldLocked(RadialKey key, HoldActionKind kind, RadialDir dir) {
             activeHoldSeq++;
             activeHoldKey = key;
@@ -289,8 +302,9 @@ namespace VibeRemote {
             activeHoldDir = dir;
             activeHoldStartUtc = DateTime.UtcNow;
             activeHoldFired = false;
+            activeHoldProgressShown = false;
             activeHoldProgress = 0f;
-            holdTimer.Change(50, 50);
+            holdTimer.Change(40, 40);
         }
 
         private void CancelHoldLocked() {
@@ -299,6 +313,7 @@ namespace VibeRemote {
             activeHoldKind = HoldActionKind.None;
             activeHoldDir = RadialDir.None;
             activeHoldFired = false;
+            activeHoldProgressShown = false;
             activeHoldProgress = 0f;
             holdTimer.Change(Timeout.Infinite, Timeout.Infinite);
         }
@@ -323,10 +338,13 @@ namespace VibeRemote {
                 }
 
                 if (elapsedMs < longMs) {
-                    double showThresholdMs = Math.Min(240.0, longMs * 0.20);
-                    if (elapsedMs >= showThresholdMs && canShowProgress) {
-                        activeHoldProgress = (float)Math.Min(0.99, (elapsedMs - showThresholdMs) / Math.Max(1.0, longMs - showThresholdMs));
-                        RenderLocked(false);
+                    double showThresholdMs = GetProgressShowThresholdMsLocked();
+                    if (elapsedMs >= showThresholdMs) {
+                        activeHoldProgressShown = true;
+                        if (canShowProgress) {
+                            activeHoldProgress = (float)Math.Min(0.99, (elapsedMs - showThresholdMs) / Math.Max(1.0, longMs - showThresholdMs));
+                            RenderLocked(false);
+                        }
                     }
                     return;
                 }
@@ -370,8 +388,7 @@ namespace VibeRemote {
                     if (AllWheelsFullLocked()) {
                         var newWheel = new RadialWheelConfig();
                         wheels.Add(newWheel);
-                        transientNewWheelIndex = wheels.Count - 1;
-                        currentWheelIndex = transientNewWheelIndex;
+                        currentWheelIndex = wheels.Count - 1;
                         Console.WriteLine("[WHEEL] Added new empty wheel (" + (currentWheelIndex + 1) + "/" + wheels.Count + ")");
                         SetToastLocked("已新增空白轮盘（请分配按键）", 1800);
                     } else {
@@ -386,17 +403,16 @@ namespace VibeRemote {
         private void SwitchToNextWheelLocked() {
             if (wheels.Count == 0) return;
 
-            // Check if we are currently on a newly added wheel and about to leave it
-            if (transientNewWheelIndex >= 0 && currentWheelIndex == transientNewWheelIndex) {
-                bool deleted = CleanupEmptyNewWheelOnLeaveLocked(true);
-                if (deleted) {
-                    // Since the new wheel was at the end, cycling past it goes to Wheel 1 (index 0)
-                    currentWheelIndex = 0;
-                    Console.WriteLine("[WHEEL] Left empty new wheel -> deleted, switched to 1/" + wheels.Count);
-                    SetToastLocked("空轮盘未分配，已自动移除", 1500);
-                    RenderLocked(false);
-                    return;
-                }
+            // In Edit Mode, leaving ANY completely empty wheel (whether newly added or emptied) deletes it
+            if (isEditMode && wheels.Count > 1 && wheels[currentWheelIndex].IsCompletelyEmpty()) {
+                int removedIdx = currentWheelIndex;
+                wheels.RemoveAt(removedIdx);
+                currentWheelIndex = removedIdx % wheels.Count;
+                SaveConfigLocked();
+                Console.WriteLine("[WHEEL] Left empty wheel -> deleted, switched to " + (currentWheelIndex + 1) + "/" + wheels.Count);
+                SetToastLocked("空轮盘已自动移除", 1500);
+                RenderLocked(false);
+                return;
             }
 
             currentWheelIndex = (currentWheelIndex + 1) % wheels.Count;
@@ -404,33 +420,27 @@ namespace VibeRemote {
             RenderLocked(false);
         }
 
-        // Removes transientNewWheelIndex if it is still completely empty when leaving it.
-        // If it HAS at least one key bound, marks it permanent (transientNewWheelIndex = -1).
+        // Removes ALL completely empty wheels (whether newly added or cleared to empty in Edit Mode),
+        // keeping at least one wheel if every wheel was wiped.
         private bool CleanupEmptyNewWheelOnLeaveLocked(bool isSwitchingAway) {
-            if (transientNewWheelIndex < 0 || transientNewWheelIndex >= wheels.Count) {
-                transientNewWheelIndex = -1;
-                return false;
-            }
-            if (currentWheelIndex != transientNewWheelIndex) {
-                return false;
-            }
-
-            RadialWheelConfig w = wheels[transientNewWheelIndex];
-            if (w.IsCompletelyEmpty() && wheels.Count > 1) {
-                wheels.RemoveAt(transientNewWheelIndex);
-                transientNewWheelIndex = -1;
-                if (!isSwitchingAway) {
-                    if (currentWheelIndex >= wheels.Count) currentWheelIndex = wheels.Count - 1;
-                    if (currentWheelIndex < 0) currentWheelIndex = 0;
+            bool anyRemoved = false;
+            for (int i = wheels.Count - 1; i >= 0; i--) {
+                if (wheels.Count <= 1) break;
+                if (wheels[i].IsCompletelyEmpty()) {
+                    wheels.RemoveAt(i);
+                    anyRemoved = true;
+                    if (i < currentWheelIndex) {
+                        currentWheelIndex--;
+                    }
                 }
-                SaveConfigLocked();
-                return true;
-            } else {
-                // Non-empty -> keep permanently!
-                transientNewWheelIndex = -1;
-                SaveConfigLocked();
-                return false;
             }
+            if (currentWheelIndex >= wheels.Count) currentWheelIndex = wheels.Count - 1;
+            if (currentWheelIndex < 0) currentWheelIndex = 0;
+
+            if (anyRemoved) {
+                SaveConfigLocked();
+            }
+            return anyRemoved;
         }
 
         private bool AllWheelsFullLocked() {
@@ -456,11 +466,13 @@ namespace VibeRemote {
         }
 
         private void SaveConfigLocked() {
-            // Persist all permanent wheels, plus transientNewWheelIndex only if non-empty
+            // Persist all non-empty wheels (keep at least 1 wheel if all empty)
             var toSave = new List<RadialWheelConfig>();
             for (int i = 0; i < wheels.Count; i++) {
-                if (i == transientNewWheelIndex && wheels[i].IsCompletelyEmpty()) continue;
-                toSave.Add(wheels[i]);
+                if (!wheels[i].IsCompletelyEmpty()) toSave.Add(wheels[i]);
+            }
+            if (toSave.Count == 0 && wheels.Count > 0) {
+                toSave.Add(wheels[0]);
             }
             if (config.radialMenu != null) {
                 config.radialMenu.wheels = toSave.ToArray();
