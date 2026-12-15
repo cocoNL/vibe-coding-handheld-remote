@@ -1,0 +1,8 @@
+# Local device photos and manuals (do not push)
+device_info/
+
+# Build outputs and runtime artifacts
+*.exe
+*.pdb
+*.log
+*.wav

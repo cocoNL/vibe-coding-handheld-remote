@@ -1,0 +1,47 @@
+{
+  "device": {
+    "nameKeywords": ["小米蓝牙语音遥控器", "MI RC"],
+    "macAddress": ""
+  },
+  "audio": {
+    "virtualSpeakerMatch": "CABLE Input",
+    "virtualMicMatch": "CABLE Output",
+    "switchDefaultMic": "while_talking",
+    "switchDelayMs": 80,
+    "releaseTailMs": 250,
+    "agcTarget": 26000,
+    "agcMaxGain": 30
+  },
+  "voice": {
+    "swallowVoiceHidVk": 116,
+    "defaultAction": {
+      "mode": "mic_only",
+      "hotkey": "",
+      "stopHotkey": ""
+    },
+    "apps": [
+      {
+        "process": "Antigravity",
+        "mode": "toggle",
+        "hotkey": "LCTRL+M",
+        "stopHotkey": ""
+      },
+      {
+        "process": "ChatGPT",
+        "mode": "toggle",
+        "hotkey": "LCTRL+SHIFT+D",
+        "stopHotkey": ""
+      },
+      {
+        "process": "Codex",
+        "mode": "toggle",
+        "hotkey": "LCTRL+SHIFT+D",
+        "stopHotkey": ""
+      }
+    ]
+  },
+  "keymap": {
+    "enabled": false,
+    "bindings": []
+  }
+}
