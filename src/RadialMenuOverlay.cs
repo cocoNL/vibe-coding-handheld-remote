@@ -46,12 +46,22 @@ namespace VibeRemote {
         }
     }
 
-    // Per-Monitor HiDPI, non-activating, click-through Liquid Glass radial wheel HUD.
-    // Displays shortcut keys only (no Chinese labels), supports Normal Mode, Edit Mode,
-    // Keyboard Recording Mode, and smooth 3-second hold progress arcs.
+    public class OverlayUiState {
+        public bool GuideMinimized;
+        public bool HoverCenter;
+        public bool HoverGuideToggle;
+        public RectangleF MinimizeBtnRect;
+        public RectangleF MiniBadgeRect;
+    }
+
+    // Per-Monitor HiDPI, non-activating Liquid Glass radial wheel HUD.
+    // Supports:
+    //  - Selective hit-testing: ONLY center hub (drag to move, SizeAll cursor) and guide minimize/restore
+    //    button/badge accept mouse events; everywhere else is click-through (HTTRANSPARENT).
+    //  - Never steals keyboard focus from Antigravity / Codex (WS_EX_NOACTIVATE + MA_NOACTIVATE).
+    //  - Independent minimize/restore state for Normal Mode guide card and Edit Mode guide card.
     public class RadialMenuOverlay : Form {
         const int WS_EX_LAYERED = 0x00080000;
-        const int WS_EX_TRANSPARENT = 0x00000020;
         const int WS_EX_TOPMOST = 0x00000008;
         const int WS_EX_TOOLWINDOW = 0x00000080;
         const int WS_EX_NOACTIVATE = 0x08000000;
@@ -60,6 +70,13 @@ namespace VibeRemote {
         const byte AC_SRC_OVER = 0x00;
         const byte AC_SRC_ALPHA = 0x01;
         const int ULW_ALPHA = 0x00000002;
+
+        const int WM_NCHITTEST = 0x0084;
+        const int WM_MOUSEACTIVATE = 0x0021;
+        const int WM_SETCURSOR = 0x0020;
+        const int HTCLIENT = 1;
+        const int HTTRANSPARENT = -1;
+        const int MA_NOACTIVATE = 3;
 
         [StructLayout(LayoutKind.Sequential)]
         struct POINT { public int X, Y; }
@@ -86,11 +103,15 @@ namespace VibeRemote {
         static extern bool UpdateLayeredWindow(
             IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
             IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+        [DllImport("user32.dll")]
+        static extern bool UpdateLayeredWindow(
+            IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, IntPtr psize,
+            IntPtr hdcSrc, IntPtr pptSrc, int crKey, IntPtr pblend, int dwFlags);
 
-        // Wheel centered at LogicalWheelCx; right side hosts the translucent Liquid Glass guide card
         const float LogicalWheelCx = 200f;
         const float LogicalWheelCy = 192f;
-        const float LogicalW = 684f;
+        const float LogicalInnerR = 50f;
+        const float LogicalW = 692f;
         const float LogicalH = 456f;
 
         private Bitmap cachedBlurredBackdrop;
@@ -98,6 +119,22 @@ namespace VibeRemote {
         private float currentScale = 1.0f;
         private int physW = 684;
         private int physH = 456;
+
+        // Current view & interactive UI state
+        private RadialViewState lastViewState;
+        private bool normalGuideMinimized;
+        private bool editGuideMinimized;
+        private bool hoverCenter;
+        private bool hoverGuideToggle;
+        private RectangleF currentMinimizeBtnRect = RectangleF.Empty;
+        private RectangleF currentMiniBadgeRect = RectangleF.Empty;
+
+        // Drag-to-move state
+        private bool isDragging;
+        private Point dragStartMouseScreen;
+        private Point dragStartWindowPos;
+        private bool hasCustomPosition;
+        private Point customWindowPos;
 
         public RadialMenuOverlay() {
             FormBorderStyle = FormBorderStyle.None;
@@ -114,27 +151,214 @@ namespace VibeRemote {
         protected override CreateParams CreateParams {
             get {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                // NOTE: Do NOT set WS_EX_TRANSPARENT; WM_NCHITTEST returns HTTRANSPARENT everywhere
+                // except the center drag hub and the guide minimize/restore button.
+                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
                 return cp;
+            }
+        }
+
+        private bool IsCurrentGuideMinimized(RadialViewState st) {
+            if (st == null) return false;
+            return st.IsEditMode ? editGuideMinimized : normalGuideMinimized;
+        }
+
+        private bool IsPointInCenterHub(float px, float py) {
+            float cx = LogicalWheelCx * currentScale;
+            float cy = LogicalWheelCy * currentScale;
+            float r = LogicalInnerR * currentScale;
+            float dx = px - cx;
+            float dy = py - cy;
+            return (dx * dx + dy * dy) <= (r * r);
+        }
+
+        private bool IsPointInGuideToggle(float px, float py) {
+            if (lastViewState == null) return false;
+            if (IsCurrentGuideMinimized(lastViewState)) {
+                return !currentMiniBadgeRect.IsEmpty && currentMiniBadgeRect.Contains(px, py);
+            }
+            return !currentMinimizeBtnRect.IsEmpty && currentMinimizeBtnRect.Contains(px, py);
+        }
+
+        protected override void WndProc(ref Message m) {
+            if (m.Msg == WM_MOUSEACTIVATE) {
+                m.Result = (IntPtr)MA_NOACTIVATE;
+                return;
+            }
+
+            if (m.Msg == WM_NCHITTEST) {
+                if (isDragging) {
+                    m.Result = (IntPtr)HTCLIENT;
+                    return;
+                }
+                // While recording a slot, keep entire overlay click-through so mouse hook captures clicks cleanly
+                if (lastViewState == null || lastViewState.RecordingDir != RadialDir.None) {
+                    m.Result = (IntPtr)HTTRANSPARENT;
+                    return;
+                }
+
+                long lp = m.LParam.ToInt64();
+                int sx = (short)(lp & 0xFFFF);
+                int sy = (short)((lp >> 16) & 0xFFFF);
+                float px = sx - Left;
+                float py = sy - Top;
+
+                if (IsPointInCenterHub(px, py) || IsPointInGuideToggle(px, py)) {
+                    m.Result = (IntPtr)HTCLIENT;
+                } else {
+                    m.Result = (IntPtr)HTTRANSPARENT;
+                }
+                return;
+            }
+
+            if (m.Msg == WM_SETCURSOR) {
+                if (isDragging) {
+                    Cursor.Current = Cursors.SizeAll;
+                    m.Result = (IntPtr)1;
+                    return;
+                }
+                Point cur = Cursor.Position;
+                float px = cur.X - Left;
+                float py = cur.Y - Top;
+                if (IsPointInCenterHub(px, py)) {
+                    Cursor.Current = Cursors.SizeAll;
+                    m.Result = (IntPtr)1;
+                    return;
+                }
+                if (IsPointInGuideToggle(px, py)) {
+                    Cursor.Current = Cursors.Hand;
+                    m.Result = (IntPtr)1;
+                    return;
+                }
+            }
+
+            base.WndProc(ref m);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) {
+            base.OnMouseMove(e);
+            if (isDragging) {
+                Point cur = Cursor.Position;
+                int nx = dragStartWindowPos.X + (cur.X - dragStartMouseScreen.X);
+                int ny = dragStartWindowPos.Y + (cur.Y - dragStartMouseScreen.Y);
+                MoveWindowFast(nx, ny);
+                Cursor = Cursors.SizeAll;
+                return;
+            }
+
+            bool inCenter = IsPointInCenterHub(e.X, e.Y);
+            bool inToggle = !inCenter && IsPointInGuideToggle(e.X, e.Y);
+
+            if (inCenter) Cursor = Cursors.SizeAll;
+            else if (inToggle) Cursor = Cursors.Hand;
+            else Cursor = Cursors.Default;
+
+            if (inCenter != hoverCenter || inToggle != hoverGuideToggle) {
+                hoverCenter = inCenter;
+                hoverGuideToggle = inToggle;
+                RedrawCurrent();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e) {
+            base.OnMouseLeave(e);
+            if (!isDragging && (hoverCenter || hoverGuideToggle)) {
+                hoverCenter = false;
+                hoverGuideToggle = false;
+                Cursor = Cursors.Default;
+                RedrawCurrent();
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e) {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || lastViewState == null) return;
+            if (lastViewState.RecordingDir != RadialDir.None) return;
+
+            if (IsPointInCenterHub(e.X, e.Y)) {
+                isDragging = true;
+                hoverCenter = true;
+                dragStartMouseScreen = Cursor.Position;
+                dragStartWindowPos = Location;
+                Capture = true;
+                Cursor = Cursors.SizeAll;
+                return;
+            }
+
+            if (IsPointInGuideToggle(e.X, e.Y)) {
+                if (lastViewState.IsEditMode) {
+                    editGuideMinimized = !editGuideMinimized;
+                } else {
+                    normalGuideMinimized = !normalGuideMinimized;
+                }
+                hoverGuideToggle = false;
+                RedrawCurrent();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) {
+            base.OnMouseUp(e);
+            if (isDragging && e.Button == MouseButtons.Left) {
+                isDragging = false;
+                Capture = false;
+                hasCustomPosition = true;
+                customWindowPos = Location;
+                // Re-capture frosted Liquid Glass backdrop at the new position so translucency matches what's behind
+                RefreshBackdropAtCurrentPosition();
+            }
+        }
+
+        private void MoveWindowFast(int nx, int ny) {
+            Location = new Point(nx, ny);
+            if (IsHandleCreated) {
+                var dst = new POINT { X = nx, Y = ny };
+                UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero, 0);
+            }
+        }
+
+        private void RefreshBackdropAtCurrentPosition() {
+            if (lastViewState == null || !IsHandleCreated) return;
+            ShowWindow(Handle, SW_HIDE);
+            CaptureFrostedBackdrop();
+            RedrawCurrent();
+            ShowWindow(Handle, SW_SHOWNOACTIVATE);
+        }
+
+        private void RedrawCurrent() {
+            if (lastViewState == null || !IsHandleCreated) return;
+            var ui = new OverlayUiState {
+                GuideMinimized = IsCurrentGuideMinimized(lastViewState),
+                HoverCenter = hoverCenter,
+                HoverGuideToggle = hoverGuideToggle
+            };
+            using (var bmp = RenderGlassBitmap(lastViewState, cachedBlurredBackdrop, cachedIsLightBg, currentScale, ui)) {
+                currentMinimizeBtnRect = ui.MinimizeBtnRect;
+                currentMiniBadgeRect = ui.MiniBadgeRect;
+                ApplyLayeredBitmap(bmp);
             }
         }
 
         public void ShowState(RadialViewState state, bool freshOpen) {
             if (!IsHandleCreated) CreateHandle();
+            lastViewState = state;
 
             if (freshOpen || cachedBlurredBackdrop == null) {
+                hoverCenter = false;
+                hoverGuideToggle = false;
+                isDragging = false;
                 HideWheel();
                 PositionOnActiveScreen();
                 CaptureFrostedBackdrop();
             }
 
-            using (var bmp = RenderGlassBitmap(state, cachedBlurredBackdrop, cachedIsLightBg, currentScale)) {
-                ApplyLayeredBitmap(bmp);
-            }
+            RedrawCurrent();
             ShowWindow(Handle, SW_SHOWNOACTIVATE);
         }
 
         public void HideWheel() {
+            isDragging = false;
+            hoverCenter = false;
+            hoverGuideToggle = false;
             if (IsHandleCreated) {
                 ShowWindow(Handle, SW_HIDE);
             }
@@ -175,13 +399,27 @@ namespace VibeRemote {
             physH = (int)Math.Round(LogicalH * scale);
             Size = new Size(physW, physH);
 
-            // Center the circular wheel itself dead-center on the active screen;
-            // the Liquid Glass guide card floats gracefully to its right.
-            int wheelCenterOffsetX = (int)Math.Round(LogicalWheelCx * scale);
-            int x = area.Left + (area.Width / 2) - wheelCenterOffsetX;
-            int y = area.Top + (area.Height - physH) / 2;
-            if (x + physW > area.Right - 8) x = area.Right - physW - 8;
-            if (x < area.Left + 8) x = area.Left + 8;
+            int x, y;
+            if (hasCustomPosition) {
+                x = customWindowPos.X;
+                y = customWindowPos.Y;
+                // Keep at least the wheel circle cleanly visible inside virtual screen bounds
+                Rectangle vscreen = SystemInformation.VirtualScreen;
+                int minX = vscreen.Left - (int)Math.Round(24f * scale);
+                int maxX = vscreen.Right - (int)Math.Round((LogicalWheelCx + 180f) * scale);
+                int minY = vscreen.Top;
+                int maxY = vscreen.Bottom - (int)Math.Round(390f * scale);
+                if (x < minX) x = minX;
+                if (x > maxX) x = maxX;
+                if (y < minY) y = minY;
+                if (y > maxY) y = maxY;
+            } else {
+                int wheelCenterOffsetX = (int)Math.Round(LogicalWheelCx * scale);
+                x = area.Left + (area.Width / 2) - wheelCenterOffsetX;
+                y = area.Top + (area.Height - physH) / 2;
+                if (x + physW > area.Right - 8) x = area.Right - physW - 8;
+                if (x < area.Left + 8) x = area.Left + 8;
+            }
             Location = new Point(x, y);
         }
 
@@ -222,7 +460,7 @@ namespace VibeRemote {
                 int lumCount = 0;
                 for (int y = dh / 6; y < dh * 5 / 6; y += 2) {
                     int row = y * stride;
-                    for (int x = dw / 6; x < dw * 5 / 6; x += 2) {
+                    for (int x = dw / 10; x < dw * 6 / 10; x += 2) {
                         int idx = row + x * 4;
                         lumSum += 0.299 * bufA[idx + 2] + 0.587 * bufA[idx + 1] + 0.114 * bufA[idx];
                         lumCount++;
@@ -320,7 +558,11 @@ namespace VibeRemote {
             return v;
         }
 
-        public static Bitmap RenderGlassBitmap(RadialViewState st, Bitmap frostedBackdrop, bool isLightBg, float scale) {
+        public static Bitmap RenderGlassBitmap(RadialViewState st, Bitmap frostedBackdrop, bool isLightBg, float scale, OverlayUiState ui) {
+            if (ui == null) ui = new OverlayUiState();
+            ui.MinimizeBtnRect = RectangleF.Empty;
+            ui.MiniBadgeRect = RectangleF.Empty;
+
             int w = (int)Math.Round(LogicalW * scale);
             int h = (int)Math.Round(LogicalH * scale);
             var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
@@ -335,7 +577,7 @@ namespace VibeRemote {
                 float cx = LogicalWheelCx * scale;
                 float cy = LogicalWheelCy * scale;
                 float outerR = 168f * scale;
-                float innerR = 50f * scale;
+                float innerR = LogicalInnerR * scale;
 
                 // 1. Soft multi-layer ambient shadow
                 DrawSoftCircleShadow(g, cx, cy, outerR, scale, isLightBg);
@@ -351,7 +593,6 @@ namespace VibeRemote {
                         g.DrawImage(frostedBackdrop, 0, 0, w, h);
                     }
 
-                    // Translucent Liquid Glass veil (subtle warm amber tint in Edit Mode, crisp ice tint in Normal Mode)
                     RectangleF diskRect = new RectangleF(cx - outerR, cy - outerR, outerR * 2f, outerR * 2f);
                     if (isLightBg) {
                         Color cTop = Color.FromArgb(114, 255, 255, 255);
@@ -464,26 +705,33 @@ namespace VibeRemote {
                     }
                 }
 
-                // 3. Center glass droplet hub
+                // 3. Center glass droplet hub (draggable handle; brightens subtly on hover)
                 RectangleF hubRect = new RectangleF(cx - innerR, cy - innerR, innerR * 2f, innerR * 2f);
-                using (var hubFill = new LinearGradientBrush(
-                    new PointF(cx - innerR, cy - innerR), new PointF(cx + innerR, cy + innerR),
-                    isLightBg ? Color.FromArgb(178, 255, 255, 255) : Color.FromArgb(165, 48, 60, 84),
-                    st.IsEditMode
-                        ? (isLightBg ? Color.FromArgb(165, 254, 243, 199) : Color.FromArgb(185, 68, 48, 20))
-                        : (isLightBg ? Color.FromArgb(145, 219, 234, 254) : Color.FromArgb(185, 18, 24, 38))))
-                using (var hubRim = new Pen(isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255), 2.0f * scale))
+                Color hubTop = ui.HoverCenter
+                    ? (isLightBg ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(200, 68, 84, 114))
+                    : (isLightBg ? Color.FromArgb(178, 255, 255, 255) : Color.FromArgb(165, 48, 60, 84));
+                Color hubBot = st.IsEditMode
+                    ? (isLightBg ? Color.FromArgb(175, 254, 243, 199) : Color.FromArgb(190, 68, 48, 20))
+                    : (ui.HoverCenter
+                        ? (isLightBg ? Color.FromArgb(185, 186, 230, 253) : Color.FromArgb(205, 28, 46, 74))
+                        : (isLightBg ? Color.FromArgb(145, 219, 234, 254) : Color.FromArgb(185, 18, 24, 38)));
+                Color hubRimCol = ui.HoverCenter
+                    ? (st.IsEditMode ? Color.FromArgb(245, 245, 158, 11) : Color.FromArgb(245, 14, 165, 233))
+                    : (isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255));
+
+                using (var hubFill = new LinearGradientBrush(new PointF(cx - innerR, cy - innerR), new PointF(cx + innerR, cy + innerR), hubTop, hubBot))
+                using (var hubRim = new Pen(hubRimCol, (ui.HoverCenter ? 2.6f : 2.0f) * scale))
                 using (var hubEdge = new Pen(isLightBg ? Color.FromArgb(46, 15, 23, 42) : Color.FromArgb(95, 0, 0, 0), 1.0f * scale)) {
                     g.FillEllipse(hubFill, hubRect);
                     g.DrawEllipse(hubRim, cx - innerR + 1.0f * scale, cy - innerR + 1.0f * scale, (innerR - 1.0f * scale) * 2f, (innerR - 1.0f * scale) * 2f);
                     g.DrawEllipse(hubEdge, hubRect);
                 }
 
-                // 3b. Smooth 3-second hold progress arc around center droplet
+                // 3b. Smooth 1.5-second hold progress arc around center droplet
                 if (st.HoldProgress > 0.001f && st.HoldKind != HoldActionKind.None) {
-                    Color progCol = Color.FromArgb(245, 245, 158, 11); // amber (edit mode toggle)
-                    if (st.HoldKind == HoldActionKind.ClearSlot) progCol = Color.FromArgb(245, 239, 68, 68);  // red (clear)
-                    else if (st.HoldKind == HoldActionKind.AddWheel) progCol = Color.FromArgb(245, 16, 185, 129); // emerald (add wheel)
+                    Color progCol = Color.FromArgb(245, 245, 158, 11);
+                    if (st.HoldKind == HoldActionKind.ClearSlot) progCol = Color.FromArgb(245, 239, 68, 68);
+                    else if (st.HoldKind == HoldActionKind.AddWheel) progCol = Color.FromArgb(245, 16, 185, 129);
 
                     float pr = innerR - 2.5f * scale;
                     using (var progPen = new Pen(progCol, 4.5f * scale)) {
@@ -504,10 +752,10 @@ namespace VibeRemote {
                     hubSub = "方向取消";
                 } else if (st.IsEditMode) {
                     hubMain = "编辑";
-                    hubSub = "长按主页退";
+                    hubSub = ui.HoverCenter ? "按住拖动" : "长按主页退";
                 } else {
                     hubMain = (st.WheelIndex + 1).ToString();
-                    hubSub = "菜单关闭";
+                    hubSub = ui.HoverCenter ? "按住拖动" : "菜单关闭";
                 }
 
                 using (var hubMainFont = new Font(st.IsEditMode || st.HoldProgress > 0 ? "Microsoft YaHei UI" : "Segoe UI",
@@ -521,7 +769,7 @@ namespace VibeRemote {
                     DrawCentered(g, hubSub, hubSubFont, hubSubBrush, cx, cy + 14f * scale);
                 }
 
-                // 4. Key-only sector text (no Chinese functional names, razor-sharp HiDPI!)
+                // 4. Key-only sector text
                 string[] arrows = { "▲", "▶", "▼", "◀" };
                 float textR = 109f * scale;
                 PointF[] centers = {
@@ -576,7 +824,6 @@ namespace VibeRemote {
                             badgeBorder = hasAction ? Color.FromArgb(95, 255, 255, 255) : Color.FromArgb(40, 255, 255, 255);
                         }
 
-                        // Auto-fit font size so even long combos or Chinese mouse labels fit cleanly
                         float maxPillW = (dir == 0 || dir == 2) ? 148f * scale : 104f * scale;
                         float keyPx = 20f;
                         bool hasChinese = ContainsNonAscii(mainText);
@@ -679,21 +926,104 @@ namespace VibeRemote {
                     }
                 }
 
-                // 6. Right-side Liquid Glass Guide Card (mode-specific rules & hints)
-                DrawSideGuideCard(g, st, frostedBackdrop, w, h, cx + outerR + 22f * scale, cy, scale, isLightBg);
+                // 6. Right-side Liquid Glass Guide Card (or minimized upper-right Liquid Glass square badge)
+                if (ui.GuideMinimized && st.RecordingDir == RadialDir.None) {
+                    DrawMinimizedGuideSquare(g, st, frostedBackdrop, w, h, cx + outerR + 18f * scale, cy - outerR + 10f * scale, scale, isLightBg, ui);
+                } else {
+                    DrawSideGuideCard(g, st, frostedBackdrop, w, h, cx + outerR + 22f * scale, cy, scale, isLightBg, ui);
+                }
             }
 
             return bmp;
         }
 
+        private static void DrawMinimizedGuideSquare(
+            Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float boxX, float boxY, float scale, bool isLightBg, OverlayUiState ui) {
+
+            float boxSize = 68f * scale;
+            float radius = 16f * scale;
+            ui.MiniBadgeRect = new RectangleF(boxX, boxY, boxSize, boxSize);
+
+            // Soft shadow
+            for (int i = 3; i >= 1; i--) {
+                float exp = i * 2.0f * scale;
+                using (var sp = CreateRoundedRect(boxX - exp, boxY - exp + (2f + i) * scale, boxSize + exp * 2f, boxSize + exp * 2f, radius + exp))
+                using (var sb = new SolidBrush(Color.FromArgb((isLightBg ? 24 : 52) / i, 15, 23, 42))) {
+                    g.FillPath(sb, sp);
+                }
+            }
+
+            using (var boxPath = CreateRoundedRect(boxX, boxY, boxSize, boxSize, radius)) {
+                GraphicsState saved = g.Save();
+                g.SetClip(boxPath);
+
+                if (frostedBackdrop != null) {
+                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
+                }
+
+                Color cTop, cBot;
+                if (st.IsEditMode) {
+                    cTop = isLightBg
+                        ? Color.FromArgb(ui.HoverGuideToggle ? 205 : 168, 255, 251, 235)
+                        : Color.FromArgb(ui.HoverGuideToggle ? 185 : 150, 74, 56, 26);
+                    cBot = isLightBg
+                        ? Color.FromArgb(ui.HoverGuideToggle ? 188 : 148, 254, 240, 199)
+                        : Color.FromArgb(ui.HoverGuideToggle ? 200 : 175, 42, 30, 16);
+                } else {
+                    cTop = isLightBg
+                        ? Color.FromArgb(ui.HoverGuideToggle ? 205 : 162, 255, 255, 255)
+                        : Color.FromArgb(ui.HoverGuideToggle ? 175 : 138, 52, 66, 92);
+                    cBot = isLightBg
+                        ? Color.FromArgb(ui.HoverGuideToggle ? 182 : 132, 214, 234, 255)
+                        : Color.FromArgb(ui.HoverGuideToggle ? 195 : 168, 20, 28, 44);
+                }
+                using (var tint = new LinearGradientBrush(new PointF(boxX, boxY), new PointF(boxX + boxSize, boxY + boxSize), cTop, cBot)) {
+                    g.FillRectangle(tint, boxX, boxY, boxSize, boxSize);
+                }
+
+                // Subtle top glass sheen
+                using (var sheen = new LinearGradientBrush(
+                    new PointF(boxX, boxY), new PointF(boxX, boxY + boxSize * 0.5f),
+                    Color.FromArgb(isLightBg ? 115 : 50, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255))) {
+                    g.FillRectangle(sheen, boxX, boxY, boxSize, boxSize * 0.5f);
+                }
+                g.Restore(saved);
+
+                Color rimCol = st.IsEditMode
+                    ? Color.FromArgb(ui.HoverGuideToggle ? 255 : 225, 245, 158, 11)
+                    : (ui.HoverGuideToggle ? Color.FromArgb(245, 14, 165, 233) : (isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(165, 255, 255, 255)));
+                using (var rimPen = new Pen(rimCol, (ui.HoverGuideToggle ? 2.2f : 1.8f) * scale))
+                using (var hairPen = new Pen(isLightBg ? Color.FromArgb(46, 15, 23, 42) : Color.FromArgb(85, 0, 0, 0), 1.0f * scale)) {
+                    g.DrawPath(rimPen, boxPath);
+                    g.DrawPath(hairPen, boxPath);
+                }
+            }
+
+            // Two crisp centered lines: "操作\n提示" or "编辑\n规则"
+            string line1 = st.IsEditMode ? "编辑" : "操作";
+            string line2 = st.IsEditMode ? "规则" : "提示";
+            Color txtCol = st.IsEditMode
+                ? (isLightBg ? Color.FromArgb(250, 180, 83, 9) : Color.FromArgb(250, 251, 191, 36))
+                : (isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252));
+
+            using (var font = new Font("Microsoft YaHei UI", 16f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var brush = new SolidBrush(txtCol)) {
+                DrawCentered(g, line1, font, brush, boxX + boxSize / 2f, boxY + boxSize * 0.35f);
+                DrawCentered(g, line2, font, brush, boxX + boxSize / 2f, boxY + boxSize * 0.67f);
+            }
+        }
+
         private static void DrawSideGuideCard(
             Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
-            float cardX, float wheelCy, float scale, bool isLightBg) {
+            float cardX, float wheelCy, float scale, bool isLightBg, OverlayUiState ui) {
 
             string holdStr = string.IsNullOrEmpty(st.LongPressSecText) ? "1.5s" : st.LongPressSecText;
             string title;
             string[,] rows;
             string footNote = "";
+            bool showMinimizeBtn = (st.RecordingDir == RadialDir.None);
 
             if (st.RecordingDir != RadialDir.None) {
                 title = "正在录制分区操作";
@@ -714,22 +1044,23 @@ namespace VibeRemote {
                     { "短按菜单键", "关闭轮盘" },
                     { "长按菜单 " + holdStr, "新增轮盘（需填满）" }
                 };
-                footNote = "空轮盘离开时自动删除";
+                footNote = "拖动中心圆可移动 · 空轮盘离开自动删";
             } else {
                 title = "操作提示";
                 rows = new string[,] {
-                    { "方向键", "触发快捷键（可连按）" },
+                    { "方向键", "触发绑定（滚轮可连滚）" },
                     { "短按主页键", "切换下一个轮盘" },
                     { "长按主页 " + holdStr, "进入编辑模式" },
-                    { "短按菜单键", "关闭轮盘" }
+                    { "短按菜单键", "关闭轮盘" },
+                    { "拖动中心圆", "移动轮盘位置" }
                 };
             }
 
             int rowCount = rows.GetLength(0);
-            float cardW = 278f * scale;
+            float cardW = 282f * scale;
             float padX = 18f * scale;
             float padY = 16f * scale;
-            float titleH = 28f * scale;
+            float titleH = 30f * scale;
             float rowH = 31f * scale;
             float footH = string.IsNullOrEmpty(footNote) ? 0f : 26f * scale;
             float cardH = padY * 2f + titleH + rowCount * rowH + footH;
@@ -770,7 +1101,6 @@ namespace VibeRemote {
                     g.FillRectangle(tint, cardX, cardY, cardW, cardH);
                 }
 
-                // Subtle top glass sheen
                 using (var sheen = new LinearGradientBrush(
                     new PointF(cardX, cardY), new PointF(cardX, cardY + cardH * 0.45f),
                     Color.FromArgb(isLightBg ? 105 : 45, 255, 255, 255),
@@ -780,7 +1110,6 @@ namespace VibeRemote {
 
                 g.Restore(saved);
 
-                // Liquid Glass specular border
                 Color rimCol = st.RecordingDir != RadialDir.None
                     ? Color.FromArgb(220, 16, 185, 129)
                     : (st.IsEditMode ? Color.FromArgb(220, 245, 158, 11) : (isLightBg ? Color.FromArgb(242, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255)));
@@ -791,7 +1120,7 @@ namespace VibeRemote {
                 }
             }
 
-            // Card text content
+            // Card text & top-right minimize icon button
             Color titleColor = st.RecordingDir != RadialDir.None
                 ? (isLightBg ? Color.FromArgb(250, 4, 120, 87) : Color.FromArgb(250, 110, 231, 183))
                 : (st.IsEditMode
@@ -815,7 +1144,39 @@ namespace VibeRemote {
             using (var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
 
                 float curY = cardY + padY;
-                g.DrawString(title, titleFont, titleBrush, new PointF(cardX + padX, curY + titleH * 0.42f), sfLeft);
+                float titleMidY = curY + titleH * 0.42f;
+                g.DrawString(title, titleFont, titleBrush, new PointF(cardX + padX, titleMidY), sfLeft);
+
+                if (showMinimizeBtn) {
+                    float btnSz = 24f * scale;
+                    float btnX = cardX + cardW - padX - btnSz;
+                    float btnY = titleMidY - btnSz / 2f;
+                    // Slightly generous hit area for effortless clicking
+                    ui.MinimizeBtnRect = new RectangleF(btnX - 4f * scale, btnY - 4f * scale, btnSz + 8f * scale, btnSz + 8f * scale);
+
+                    Color btnBg = ui.HoverGuideToggle
+                        ? (isLightBg ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255))
+                        : (isLightBg ? Color.FromArgb(140, 255, 255, 255) : Color.FromArgb(55, 255, 255, 255));
+                    Color btnBorder = ui.HoverGuideToggle
+                        ? (st.IsEditMode ? Color.FromArgb(210, 217, 119, 6) : Color.FromArgb(210, 2, 132, 199))
+                        : (isLightBg ? Color.FromArgb(46, 15, 23, 42) : Color.FromArgb(85, 255, 255, 255));
+                    Color minusCol = ui.HoverGuideToggle
+                        ? (st.IsEditMode ? Color.FromArgb(250, 180, 83, 9) : Color.FromArgb(250, 2, 132, 199))
+                        : keyTextCol;
+
+                    using (var bp = CreateRoundedRect(btnX, btnY, btnSz, btnSz, 7f * scale))
+                    using (var bbg = new SolidBrush(btnBg))
+                    using (var bbd = new Pen(btnBorder, 1.1f * scale))
+                    using (var mp = new Pen(minusCol, 2.0f * scale)) {
+                        mp.StartCap = LineCap.Round;
+                        mp.EndCap = LineCap.Round;
+                        g.FillPath(bbg, bp);
+                        g.DrawPath(bbd, bp);
+                        float midY = btnY + btnSz / 2f;
+                        g.DrawLine(mp, btnX + 6.5f * scale, midY, btnX + btnSz - 6.5f * scale, midY);
+                    }
+                }
+
                 curY += titleH;
                 g.DrawLine(sepPen, cardX + padX, curY - 3f * scale, cardX + cardW - padX, curY - 3f * scale);
 
