@@ -147,6 +147,14 @@ namespace VibeRemote {
             Interlocked.Exchange(ref syntheticMouseUntilTicks, until);
         }
 
+        public static bool IsMouseAction(string combo) {
+            if (string.IsNullOrEmpty(combo)) return false;
+            ushort[] vks;
+            MouseAction ma;
+            ParseAction(combo, out vks, out ma);
+            return ma != MouseAction.None;
+        }
+
         public static bool IsMouseLeftClickAction(string combo) {
             if (string.IsNullOrEmpty(combo)) return false;
             ushort[] vks;

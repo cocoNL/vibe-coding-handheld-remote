@@ -14,7 +14,7 @@ namespace VibeRemote {
         [DllImport("user32.dll")]
         static extern bool SetProcessDPIAware();
 
-        enum WorkKind { VoiceStart, VoiceStop, MappedKey, RadialKeyEvent, RecordPreview, RecordCaptured, RecordCancelled, RecordAbortClose }
+        enum WorkKind { VoiceStart, VoiceStop, MappedKey, RadialKeyEvent, RadialCycleWheel, RecordPreview, RecordCaptured, RecordCancelled, RecordAbortClose }
         class WorkItem {
             public WorkKind Kind;
             public ushort[] Combo;
@@ -171,7 +171,8 @@ namespace VibeRemote {
                     else if (dir == RadialDir.Down) rk = RadialKey.Down;
                     else if (dir == RadialDir.Left) rk = RadialKey.Left;
                     workQueue.Add(new WorkItem { Kind = WorkKind.RadialKeyEvent, RKey = rk, IsDown = isDown });
-                }
+                },
+                () => workQueue.Add(new WorkItem { Kind = WorkKind.RadialCycleWheel })
             );
             trayIcon.Start();
 
@@ -179,7 +180,19 @@ namespace VibeRemote {
                 config,
                 loadedConfigPath,
                 trayIcon,
-                actionStr => InputBridge.SendActionTap(actionStr),
+                actionStr => {
+                    bool isMouse = InputBridge.IsMouseAction(actionStr);
+                    if (isMouse && trayIcon != null) {
+                        trayIcon.SetRadialClickThrough(true);
+                        Thread.Sleep(12);
+                    }
+                    try {
+                        InputBridge.SendActionTap(actionStr);
+                        if (isMouse) Thread.Sleep(24);
+                    } finally {
+                        if (isMouse && trayIcon != null) trayIcon.SetRadialClickThrough(false);
+                    }
+                },
                 isRecording => { if (kbdHook != null) kbdHook.SetMouseRecordingActive(isRecording); }
             );
 
@@ -248,6 +261,8 @@ namespace VibeRemote {
                         HandleVoiceStop();
                     } else if (item.Kind == WorkKind.RadialKeyEvent) {
                         if (radialController != null) radialController.HandleRadialKey(item.RKey, item.IsDown);
+                    } else if (item.Kind == WorkKind.RadialCycleWheel) {
+                        if (radialController != null) radialController.CycleWheel();
                     } else if (item.Kind == WorkKind.RecordPreview) {
                         if (radialController != null) radialController.HandleRecordPreview(item.Text);
                     } else if (item.Kind == WorkKind.RecordCaptured) {

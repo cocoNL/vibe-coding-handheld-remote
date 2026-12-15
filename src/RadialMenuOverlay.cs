@@ -52,12 +52,14 @@ namespace VibeRemote {
         public bool HoverGuideToggle;
         public bool HoverClose;
         public bool HoverResize;
+        public bool HoverWheelPill;
         public RadialDir HoverSector;
         public RadialDir PressedSector;
         public RectangleF MinimizeBtnRect;
         public RectangleF MiniBadgeRect;
         public RectangleF CloseBtnRect;
         public RectangleF ResizeBtnRect;
+        public RectangleF WheelPillRect;
 
         public OverlayUiState() {
             HoverSector = RadialDir.None;
@@ -78,6 +80,13 @@ namespace VibeRemote {
         const int WS_EX_TOPMOST = 0x00000008;
         const int WS_EX_TOOLWINDOW = 0x00000080;
         const int WS_EX_NOACTIVATE = 0x08000000;
+        const int WS_EX_TRANSPARENT = 0x00000020;
+        const int GWL_EXSTYLE = -20;
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOMOVE = 0x0002;
+        const uint SWP_NOZORDER = 0x0004;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_FRAMECHANGED = 0x0020;
         const int SW_SHOWNOACTIVATE = 4;
         const int SW_HIDE = 0;
         const byte AC_SRC_OVER = 0x00;
@@ -104,6 +113,9 @@ namespace VibeRemote {
         }
 
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+        [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
@@ -137,6 +149,8 @@ namespace VibeRemote {
 
         private readonly Action onCloseRequested;
         private readonly Action<RadialDir, bool> onSectorMouseEvent;
+        private readonly Action onCycleWheelRequested;
+        private volatile bool clickThroughActive;
 
         private Bitmap cachedBlurredBackdrop;
         private bool cachedIsLightBg = true;
@@ -154,12 +168,14 @@ namespace VibeRemote {
         private bool hoverGuideToggle;
         private bool hoverClose;
         private bool hoverResize;
+        private bool hoverWheelPill;
         private RadialDir hoverSector = RadialDir.None;
         private RadialDir pressedSector = RadialDir.None;
         private RectangleF currentMinimizeBtnRect = RectangleF.Empty;
         private RectangleF currentMiniBadgeRect = RectangleF.Empty;
         private RectangleF currentCloseBtnRect = RectangleF.Empty;
         private RectangleF currentResizeBtnRect = RectangleF.Empty;
+        private RectangleF currentWheelPillRect = RectangleF.Empty;
 
         // Drag-to-move state
         private bool isDragging;
@@ -176,9 +192,10 @@ namespace VibeRemote {
         private double resizeStartDiagDist;
         private DateTime lastResizeRenderUtc = DateTime.MinValue;
 
-        public RadialMenuOverlay(Action closeCallback, Action<RadialDir, bool> sectorMouseCallback) {
+        public RadialMenuOverlay(Action closeCallback, Action<RadialDir, bool> sectorMouseCallback, Action cycleWheelCallback) {
             onCloseRequested = closeCallback;
             onSectorMouseEvent = sectorMouseCallback;
+            onCycleWheelRequested = cycleWheelCallback;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -220,6 +237,24 @@ namespace VibeRemote {
             return !currentResizeBtnRect.IsEmpty && currentResizeBtnRect.Contains(px, py);
         }
 
+        // Temporarily toggles true cross-process click-through (WS_EX_TRANSPARENT + SWP_FRAMECHANGED)
+        // while injecting synthetic mouse/scroll actions so Windows 11 DWM delivers WM_MOUSEWHEEL / clicks underneath.
+        public void SetClickThrough(bool enabled) {
+            clickThroughActive = enabled;
+            if (!IsHandleCreated) return;
+            int ex = GetWindowLong(Handle, GWL_EXSTYLE);
+            int next = enabled ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+            if (next != ex) {
+                SetWindowLong(Handle, GWL_EXSTYLE, next);
+                SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+        }
+
+        private bool IsPointInWheelPill(float px, float py) {
+            return lastViewState != null && lastViewState.RecordingDir == RadialDir.None &&
+                   !currentWheelPillRect.IsEmpty && currentWheelPillRect.Contains(px, py);
+        }
+
         private bool IsPointInGuideToggle(float px, float py) {
             if (lastViewState == null) return false;
             if (IsCurrentGuideMinimized(lastViewState)) {
@@ -256,12 +291,16 @@ namespace VibeRemote {
             }
 
             if (m.Msg == WM_NCHITTEST) {
-                if (isDragging || isResizing || pressedSector != RadialDir.None) {
+                if (isDragging || isResizing) {
                     m.Result = (IntPtr)HTCLIENT;
                     return;
                 }
-                if (InputBridge.IsSyntheticMouseActive()) {
+                if (clickThroughActive || InputBridge.IsSyntheticMouseActive()) {
                     m.Result = (IntPtr)HTTRANSPARENT;
+                    return;
+                }
+                if (pressedSector != RadialDir.None) {
+                    m.Result = (IntPtr)HTCLIENT;
                     return;
                 }
                 if (lastViewState == null || lastViewState.RecordingDir != RadialDir.None) {
@@ -279,6 +318,7 @@ namespace VibeRemote {
                     IsPointInCloseBtn(px, py) ||
                     IsPointInResizeBtn(px, py) ||
                     IsPointInGuideToggle(px, py) ||
+                    IsPointInWheelPill(px, py) ||
                     HitTestNormalSector(px, py) != RadialDir.None) {
                     m.Result = (IntPtr)HTCLIENT;
                 } else {
@@ -311,7 +351,7 @@ namespace VibeRemote {
                     m.Result = (IntPtr)1;
                     return;
                 }
-                if (IsPointInCloseBtn(px, py) || IsPointInGuideToggle(px, py) || HitTestNormalSector(px, py) != RadialDir.None) {
+                if (IsPointInCloseBtn(px, py) || IsPointInGuideToggle(px, py) || IsPointInWheelPill(px, py) || HitTestNormalSector(px, py) != RadialDir.None) {
                     Cursor.Current = Cursors.Hand;
                     m.Result = (IntPtr)1;
                     return;
@@ -347,19 +387,21 @@ namespace VibeRemote {
             bool inResize = !inCenter && IsPointInResizeBtn(e.X, e.Y);
             bool inClose = !inCenter && !inResize && IsPointInCloseBtn(e.X, e.Y);
             bool inToggle = !inCenter && !inResize && !inClose && IsPointInGuideToggle(e.X, e.Y);
-            RadialDir inSector = (!inCenter && !inResize && !inClose && !inToggle) ? HitTestNormalSector(e.X, e.Y) : RadialDir.None;
+            bool inPill = !inCenter && !inResize && !inClose && !inToggle && IsPointInWheelPill(e.X, e.Y);
+            RadialDir inSector = (!inCenter && !inResize && !inClose && !inToggle && !inPill) ? HitTestNormalSector(e.X, e.Y) : RadialDir.None;
 
             if (inCenter) Cursor = Cursors.SizeAll;
             else if (inResize) Cursor = Cursors.SizeNESW;
-            else if (inClose || inToggle || inSector != RadialDir.None) Cursor = Cursors.Hand;
+            else if (inClose || inToggle || inPill || inSector != RadialDir.None) Cursor = Cursors.Hand;
             else Cursor = Cursors.Default;
 
             if (inCenter != hoverCenter || inResize != hoverResize || inClose != hoverClose ||
-                inToggle != hoverGuideToggle || inSector != hoverSector) {
+                inToggle != hoverGuideToggle || inPill != hoverWheelPill || inSector != hoverSector) {
                 hoverCenter = inCenter;
                 hoverResize = inResize;
                 hoverClose = inClose;
                 hoverGuideToggle = inToggle;
+                hoverWheelPill = inPill;
                 hoverSector = inSector;
                 RedrawCurrent();
             }
@@ -367,12 +409,13 @@ namespace VibeRemote {
 
         protected override void OnMouseLeave(EventArgs e) {
             base.OnMouseLeave(e);
-            if (!isDragging && !isResizing && pressedSector == RadialDir.None &&
-                (hoverCenter || hoverResize || hoverClose || hoverGuideToggle || hoverSector != RadialDir.None)) {
+            if (!isDragging && !isResizing && !clickThroughActive && pressedSector == RadialDir.None &&
+                (hoverCenter || hoverResize || hoverClose || hoverGuideToggle || hoverWheelPill || hoverSector != RadialDir.None)) {
                 hoverCenter = false;
                 hoverResize = false;
                 hoverClose = false;
                 hoverGuideToggle = false;
+                hoverWheelPill = false;
                 hoverSector = RadialDir.None;
                 Cursor = Cursors.Default;
                 RedrawCurrent();
@@ -383,10 +426,11 @@ namespace VibeRemote {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left || lastViewState == null) return;
             if (lastViewState.RecordingDir != RadialDir.None) return;
-            if (InputBridge.IsSyntheticMouseActive()) return;
+            if (clickThroughActive || InputBridge.IsSyntheticMouseActive()) return;
 
             if (IsPointInCloseBtn(e.X, e.Y)) {
                 hoverClose = false;
+                hoverWheelPill = false;
                 hoverSector = RadialDir.None;
                 if (onCloseRequested != null) onCloseRequested();
                 return;
@@ -395,6 +439,7 @@ namespace VibeRemote {
             if (IsPointInResizeBtn(e.X, e.Y)) {
                 isResizing = true;
                 hoverResize = true;
+                hoverWheelPill = false;
                 hoverSector = RadialDir.None;
                 Point cur = Cursor.Position;
                 resizeAnchorScreenX = Left + AnchorLogicalX * currentScale;
@@ -411,6 +456,7 @@ namespace VibeRemote {
             if (IsPointInCenterHub(e.X, e.Y)) {
                 isDragging = true;
                 hoverCenter = true;
+                hoverWheelPill = false;
                 hoverSector = RadialDir.None;
                 dragStartMouseScreen = Cursor.Position;
                 dragStartWindowPos = Location;
@@ -426,8 +472,15 @@ namespace VibeRemote {
                     normalGuideMinimized = !normalGuideMinimized;
                 }
                 hoverGuideToggle = false;
+                hoverWheelPill = false;
                 hoverSector = RadialDir.None;
                 RedrawCurrent();
+                return;
+            }
+
+            // Both Normal Mode and Edit Mode: clicking bottom "轮盘 x/x" pill cycles to next wheel
+            if (IsPointInWheelPill(e.X, e.Y)) {
+                if (onCycleWheelRequested != null) onCycleWheelRequested();
                 return;
             }
 
@@ -544,6 +597,7 @@ namespace VibeRemote {
                 HoverGuideToggle = hoverGuideToggle,
                 HoverClose = hoverClose,
                 HoverResize = hoverResize,
+                HoverWheelPill = hoverWheelPill,
                 HoverSector = hoverSector,
                 PressedSector = pressedSector
             };
@@ -552,6 +606,7 @@ namespace VibeRemote {
                 currentMiniBadgeRect = ui.MiniBadgeRect;
                 currentCloseBtnRect = ui.CloseBtnRect;
                 currentResizeBtnRect = ui.ResizeBtnRect;
+                currentWheelPillRect = ui.WheelPillRect;
                 ApplyLayeredBitmap(bmp, dstX, dstY);
             }
         }
@@ -570,10 +625,12 @@ namespace VibeRemote {
                 hoverGuideToggle = false;
                 hoverClose = false;
                 hoverResize = false;
+                hoverWheelPill = false;
                 hoverSector = RadialDir.None;
                 pressedSector = RadialDir.None;
                 isDragging = false;
                 isResizing = false;
+                SetClickThrough(false);
                 HideWheel();
                 PositionOnActiveScreen();
                 CaptureFrostedBackdrop();
@@ -590,8 +647,10 @@ namespace VibeRemote {
             hoverGuideToggle = false;
             hoverClose = false;
             hoverResize = false;
+            hoverWheelPill = false;
             hoverSector = RadialDir.None;
             pressedSector = RadialDir.None;
+            SetClickThrough(false);
             if (IsHandleCreated) {
                 ShowWindow(Handle, SW_HIDE);
             }
@@ -797,6 +856,7 @@ namespace VibeRemote {
             ui.MiniBadgeRect = RectangleF.Empty;
             ui.CloseBtnRect = RectangleF.Empty;
             ui.ResizeBtnRect = RectangleF.Empty;
+            ui.WheelPillRect = RectangleF.Empty;
 
             int w = (int)Math.Round(LogicalW * scale);
             int h = (int)Math.Round(LogicalH * scale);
@@ -1139,6 +1199,11 @@ namespace VibeRemote {
                     SizeF pts = g.MeasureString(pillText, fMain);
                     float pillW = Math.Max(156f * scale, Math.Min(336f * scale, pts.Width + 44f * scale));
                     float pillX = cx - pillW / 2f;
+                    bool pillClickable = (st.RecordingDir == RadialDir.None);
+                    bool pillHover = pillClickable && ui.HoverWheelPill;
+                    if (pillClickable) {
+                        ui.WheelPillRect = new RectangleF(pillX, pillY, pillW, pillH);
+                    }
 
                     using (var ps = CreateRoundedRect(pillX, pillY + 4f * scale, pillW, pillH, pillH / 2f))
                     using (var psb = new SolidBrush(Color.FromArgb(isLightBg ? 32 : 70, 15, 23, 42))) {
@@ -1151,20 +1216,27 @@ namespace VibeRemote {
                         if (frostedBackdrop != null) {
                             g.DrawImage(frostedBackdrop, 0, 0, w, h);
                         }
-                        using (var pillTint = new LinearGradientBrush(
-                            new PointF(pillX, pillY), new PointF(pillX, pillY + pillH),
-                            isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(135, 45, 55, 76),
-                            st.IsEditMode
-                                ? (isLightBg ? Color.FromArgb(145, 254, 240, 199) : Color.FromArgb(165, 66, 46, 20))
-                                : (isLightBg ? Color.FromArgb(120, 214, 234, 255) : Color.FromArgb(158, 20, 27, 42)))) {
+                        Color pTop = pillHover
+                            ? (isLightBg ? Color.FromArgb(205, 255, 255, 255) : Color.FromArgb(180, 62, 76, 104))
+                            : (isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(135, 45, 55, 76));
+                        Color pBot = st.IsEditMode
+                            ? (pillHover
+                                ? (isLightBg ? Color.FromArgb(190, 253, 230, 138) : Color.FromArgb(195, 92, 62, 22))
+                                : (isLightBg ? Color.FromArgb(145, 254, 240, 199) : Color.FromArgb(165, 66, 46, 20)))
+                            : (pillHover
+                                ? (isLightBg ? Color.FromArgb(175, 186, 230, 253) : Color.FromArgb(190, 28, 48, 78))
+                                : (isLightBg ? Color.FromArgb(120, 214, 234, 255) : Color.FromArgb(158, 20, 27, 42)));
+                        using (var pillTint = new LinearGradientBrush(new PointF(pillX, pillY), new PointF(pillX, pillY + pillH), pTop, pBot)) {
                             g.FillRectangle(pillTint, pillX, pillY, pillW, pillH);
                         }
                         g.Restore(savedPill);
 
-                        Color pillRimCol = st.IsEditMode
-                            ? Color.FromArgb(220, 245, 158, 11)
-                            : (isLightBg ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255));
-                        using (var pillRim = new Pen(pillRimCol, 1.8f * scale))
+                        Color pillRimCol = pillHover
+                            ? (st.IsEditMode ? Color.FromArgb(255, 245, 158, 11) : Color.FromArgb(245, 14, 165, 233))
+                            : (st.IsEditMode
+                                ? Color.FromArgb(220, 245, 158, 11)
+                                : (isLightBg ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255)));
+                        using (var pillRim = new Pen(pillRimCol, (pillHover ? 2.2f : 1.8f) * scale))
                         using (var pillHair = new Pen(isLightBg ? Color.FromArgb(45, 15, 23, 42) : Color.FromArgb(80, 0, 0, 0), 1.0f * scale)) {
                             g.DrawPath(pillRim, pillPath);
                             g.DrawPath(pillHair, pillPath);

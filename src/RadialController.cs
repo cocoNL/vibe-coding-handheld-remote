@@ -126,6 +126,14 @@ namespace VibeRemote {
             }
         }
 
+        // Cycles to the next wheel in both Normal Mode and Edit Mode (ignored while recording a slot).
+        public void CycleWheel() {
+            lock (stateLock) {
+                if (!isOpen || recordingDir != RadialDir.None) return;
+                SwitchToNextWheelLocked();
+            }
+        }
+
         public void HandleRadialKey(RadialKey key, bool isDown) {
             if (key == RadialKey.Escape) {
                 if (isDown) Close();

@@ -29,14 +29,21 @@ namespace VibeRemote {
         private readonly Action onExitRequested;
         private readonly Action onRadialCloseRequested;
         private readonly Action<RadialDir, bool> onRadialSectorMouseEvent;
+        private readonly Action onRadialCycleWheelRequested;
         private readonly ManualResetEventSlim readySignal = new ManualResetEventSlim(false);
         private volatile bool stopped;
 
-        public TrayIconHost(string appBaseDir, Action exitCallback, Action radialCloseCallback, Action<RadialDir, bool> radialSectorMouseCallback) {
+        public TrayIconHost(
+            string appBaseDir,
+            Action exitCallback,
+            Action radialCloseCallback,
+            Action<RadialDir, bool> radialSectorMouseCallback,
+            Action radialCycleWheelCallback) {
             baseDir = appBaseDir;
             onExitRequested = exitCallback;
             onRadialCloseRequested = radialCloseCallback;
             onRadialSectorMouseEvent = radialSectorMouseCallback;
+            onRadialCycleWheelRequested = radialCycleWheelCallback;
         }
 
         public void Start() {
@@ -55,7 +62,8 @@ namespace VibeRemote {
                 invoker.CreateControl();
                 radialOverlay = new RadialMenuOverlay(
                     () => { if (onRadialCloseRequested != null) onRadialCloseRequested(); },
-                    (dir, isDown) => { if (onRadialSectorMouseEvent != null) onRadialSectorMouseEvent(dir, isDown); }
+                    (dir, isDown) => { if (onRadialSectorMouseEvent != null) onRadialSectorMouseEvent(dir, isDown); },
+                    () => { if (onRadialCycleWheelRequested != null) onRadialCycleWheelRequested(); }
                 );
 
                 iconConnecting = CreateBadgeIcon(Color.FromArgb(148, 163, 184)); // gray
@@ -146,6 +154,22 @@ namespace VibeRemote {
                         radialOverlay.HideWheel();
                     }
                 }));
+            } catch { }
+        }
+
+        public void SetRadialClickThrough(bool enabled) {
+            if (stopped || invoker == null || !invoker.IsHandleCreated) return;
+            try {
+                Action act = () => {
+                    if (radialOverlay != null && !radialOverlay.IsDisposed) {
+                        radialOverlay.SetClickThrough(enabled);
+                    }
+                };
+                if (invoker.InvokeRequired) {
+                    invoker.Invoke(act);
+                } else {
+                    act();
+                }
             } catch { }
         }
 
