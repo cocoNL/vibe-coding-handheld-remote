@@ -136,7 +136,10 @@ namespace VibeRemote {
         const float LogicalWheelCx = 200f;
         const float LogicalWheelCy = 192f;
         const float LogicalOuterR = 168f;
-        const float LogicalInnerR = 50f;
+        const float LogicalInnerR = 52f;
+        const float LogicalOrbR = 46f;
+        const float LogicalPetalInR = 62f;
+        const float LogicalPetalHalfGap = 7.0f;
         const float LogicalW = 716f;
         const float LogicalH = 456f;
 
@@ -263,19 +266,24 @@ namespace VibeRemote {
             return !currentMinimizeBtnRect.IsEmpty && currentMinimizeBtnRect.Contains(px, py);
         }
 
-        // Hit-test the 4 ring sectors ONLY in Normal Mode (not Edit Mode, not Recording).
+        // Hit-test the 4 sculpted glass petals ONLY in Normal Mode (not Edit Mode, not Recording).
         private RadialDir HitTestNormalSector(float px, float py) {
             if (lastViewState == null || lastViewState.IsEditMode || lastViewState.RecordingDir != RadialDir.None) {
                 return RadialDir.None;
             }
             float cx = LogicalWheelCx * currentScale;
             float cy = LogicalWheelCy * currentScale;
-            float innerR = LogicalInnerR * currentScale;
+            float innerR = (LogicalPetalInR - 2f) * currentScale;
             float outerR = LogicalOuterR * currentScale;
             float dx = px - cx;
             float dy = py - cy;
             float distSq = dx * dx + dy * dy;
-            if (distSq <= innerR * innerR || distSq > outerR * outerR) {
+            if (distSq < innerR * innerR || distSq > outerR * outerR) {
+                return RadialDir.None;
+            }
+            // Perpendicular distance from the +-45 degree gaps between adjacent glass petals
+            float diagClearance = Math.Abs(Math.Abs(dx) - Math.Abs(dy)) * 0.70710678f;
+            if (diagClearance < (LogicalPetalHalfGap - 1.0f) * currentScale) {
                 return RadialDir.None;
             }
             if (Math.Abs(dx) >= Math.Abs(dy)) {
@@ -850,6 +858,133 @@ namespace VibeRemote {
             return v;
         }
 
+        // Unified palette for sculpted Crystal Liquid Glass (Normal: airy ice-blue, Edit: airy pale orange)
+        private struct GlassTheme {
+            public Color ShadowRgb;
+            public Color FillTop;
+            public Color FillMid;
+            public Color FillBot;
+            public Color RimRefract;
+            public Color OuterEdge;
+            public Color InnerWhite;
+            public Color CausticEdge;
+            public Color TextPrimary;
+            public Color TextSecondary;
+            public Color ChevronCol;
+            public Color TitleCol;
+            public Color ChipFill;
+            public Color ChipBorder;
+            public Color SepCol;
+            public Color HoverTop;
+            public Color HoverBot;
+            public Color PressTop;
+            public Color PressBot;
+            public Color AccentRim;
+            public bool IsLightBg;
+            public bool IsEditMode;
+        }
+
+        private static GlassTheme GetGlassTheme(bool isEditMode, bool isLightBg) {
+            var t = new GlassTheme();
+            t.IsLightBg = isLightBg;
+            t.IsEditMode = isEditMode;
+
+            if (isLightBg) {
+                if (!isEditMode) {
+                    // Normal Mode — crisp minimalist ice-blue sculpted liquid glass (reference-matched)
+                    t.ShadowRgb     = Color.FromArgb(255, 110, 172, 222);
+                    t.FillTop       = Color.FromArgb(124, 246, 252, 255);
+                    t.FillMid       = Color.FromArgb(96, 212, 238, 253);
+                    t.FillBot       = Color.FromArgb(142, 174, 219, 249);
+                    t.RimRefract    = Color.FromArgb(164, 128, 194, 238);
+                    t.OuterEdge     = Color.FromArgb(178, 96, 158, 206);
+                    t.InnerWhite    = Color.FromArgb(248, 255, 255, 255);
+                    t.CausticEdge   = Color.FromArgb(228, 226, 245, 255);
+                    t.TextPrimary   = Color.FromArgb(252, 26, 62, 98);
+                    t.TextSecondary = Color.FromArgb(220, 64, 108, 146);
+                    t.ChevronCol    = Color.FromArgb(248, 38, 86, 132);
+                    t.TitleCol      = Color.FromArgb(252, 24, 96, 158);
+                    t.ChipFill      = Color.FromArgb(128, 246, 252, 255);
+                    t.ChipBorder    = Color.FromArgb(128, 120, 180, 224);
+                    t.SepCol        = Color.FromArgb(72, 110, 170, 214);
+                    t.HoverTop      = Color.FromArgb(186, 86, 198, 252);
+                    t.HoverBot      = Color.FromArgb(214, 38, 126, 238);
+                    t.PressTop      = Color.FromArgb(220, 40, 164, 244);
+                    t.PressBot      = Color.FromArgb(238, 26, 92, 218);
+                    t.AccentRim     = Color.FromArgb(245, 56, 168, 240);
+                } else {
+                    // Edit Mode — crisp minimalist pale-orange sculpted liquid glass
+                    t.ShadowRgb     = Color.FromArgb(255, 226, 152, 88);
+                    t.FillTop       = Color.FromArgb(132, 255, 250, 244);
+                    t.FillMid       = Color.FromArgb(104, 255, 226, 192);
+                    t.FillBot       = Color.FromArgb(148, 252, 196, 144);
+                    t.RimRefract    = Color.FromArgb(170, 242, 168, 100);
+                    t.OuterEdge     = Color.FromArgb(182, 210, 128, 60);
+                    t.InnerWhite    = Color.FromArgb(248, 255, 255, 255);
+                    t.CausticEdge   = Color.FromArgb(230, 255, 240, 220);
+                    t.TextPrimary   = Color.FromArgb(252, 114, 48, 12);
+                    t.TextSecondary = Color.FromArgb(222, 150, 78, 30);
+                    t.ChevronCol    = Color.FromArgb(248, 176, 82, 18);
+                    t.TitleCol      = Color.FromArgb(252, 184, 78, 12);
+                    t.ChipFill      = Color.FromArgb(134, 255, 250, 244);
+                    t.ChipBorder    = Color.FromArgb(134, 226, 150, 84);
+                    t.SepCol        = Color.FromArgb(78, 220, 148, 84);
+                    t.HoverTop      = Color.FromArgb(196, 253, 186, 116);
+                    t.HoverBot      = Color.FromArgb(220, 234, 112, 28);
+                    t.PressTop      = Color.FromArgb(226, 251, 146, 60);
+                    t.PressBot      = Color.FromArgb(240, 217, 88, 16);
+                    t.AccentRim     = Color.FromArgb(245, 238, 138, 42);
+                }
+            } else {
+                if (!isEditMode) {
+                    // Dark desktop fallback — luminous ice-blue crystal
+                    t.ShadowRgb     = Color.FromArgb(255, 10, 24, 42);
+                    t.FillTop       = Color.FromArgb(115, 166, 218, 252);
+                    t.FillMid       = Color.FromArgb(105, 42, 76, 112);
+                    t.FillBot       = Color.FromArgb(148, 24, 48, 78);
+                    t.RimRefract    = Color.FromArgb(128, 125, 204, 250);
+                    t.OuterEdge     = Color.FromArgb(165, 148, 214, 252);
+                    t.InnerWhite    = Color.FromArgb(210, 240, 250, 255);
+                    t.CausticEdge   = Color.FromArgb(175, 165, 222, 255);
+                    t.TextPrimary   = Color.FromArgb(252, 240, 249, 255);
+                    t.TextSecondary = Color.FromArgb(210, 186, 222, 246);
+                    t.ChevronCol    = Color.FromArgb(245, 125, 211, 252);
+                    t.TitleCol      = Color.FromArgb(252, 125, 211, 252);
+                    t.ChipFill      = Color.FromArgb(72, 186, 230, 253);
+                    t.ChipBorder    = Color.FromArgb(110, 148, 214, 252);
+                    t.SepCol        = Color.FromArgb(70, 148, 214, 252);
+                    t.HoverTop      = Color.FromArgb(190, 56, 189, 248);
+                    t.HoverBot      = Color.FromArgb(215, 37, 99, 235);
+                    t.PressTop      = Color.FromArgb(220, 14, 165, 233);
+                    t.PressBot      = Color.FromArgb(240, 29, 78, 216);
+                    t.AccentRim     = Color.FromArgb(245, 56, 189, 248);
+                } else {
+                    // Dark desktop fallback — luminous pale-orange crystal
+                    t.ShadowRgb     = Color.FromArgb(255, 32, 18, 8);
+                    t.FillTop       = Color.FromArgb(118, 253, 206, 152);
+                    t.FillMid       = Color.FromArgb(112, 86, 54, 28);
+                    t.FillBot       = Color.FromArgb(154, 58, 34, 16);
+                    t.RimRefract    = Color.FromArgb(136, 251, 186, 116);
+                    t.OuterEdge     = Color.FromArgb(172, 253, 198, 134);
+                    t.InnerWhite    = Color.FromArgb(215, 255, 246, 235);
+                    t.CausticEdge   = Color.FromArgb(182, 254, 215, 170);
+                    t.TextPrimary   = Color.FromArgb(252, 255, 247, 237);
+                    t.TextSecondary = Color.FromArgb(215, 254, 215, 170);
+                    t.ChevronCol    = Color.FromArgb(245, 253, 186, 116);
+                    t.TitleCol      = Color.FromArgb(252, 253, 186, 116);
+                    t.ChipFill      = Color.FromArgb(74, 254, 215, 170);
+                    t.ChipBorder    = Color.FromArgb(118, 253, 186, 116);
+                    t.SepCol        = Color.FromArgb(74, 253, 186, 116);
+                    t.HoverTop      = Color.FromArgb(196, 251, 146, 60);
+                    t.HoverBot      = Color.FromArgb(222, 234, 88, 12);
+                    t.PressTop      = Color.FromArgb(226, 249, 115, 22);
+                    t.PressBot      = Color.FromArgb(240, 194, 65, 12);
+                    t.AccentRim     = Color.FromArgb(245, 251, 146, 60);
+                }
+            }
+            return t;
+        }
+
         public static Bitmap RenderGlassBitmap(RadialViewState st, Bitmap frostedBackdrop, bool isLightBg, float scale, OverlayUiState ui) {
             if (ui == null) ui = new OverlayUiState();
             ui.MinimizeBtnRect = RectangleF.Empty;
@@ -869,447 +1004,607 @@ namespace VibeRemote {
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Color.Transparent);
 
+                GlassTheme theme = GetGlassTheme(st.IsEditMode, isLightBg);
                 float cx = LogicalWheelCx * scale;
                 float cy = LogicalWheelCy * scale;
                 float outerR = LogicalOuterR * scale;
-                float innerR = LogicalInnerR * scale;
+                float orbR = LogicalOrbR * scale;
+                float petalInR = LogicalPetalInR * scale;
+                float halfGap = LogicalPetalHalfGap * scale;
 
-                // 1. Soft multi-layer ambient shadow
-                DrawSoftCircleShadow(g, cx, cy, outerR, scale, isLightBg);
+                // 1. Delicate concentric crystal recess ring linking the center orb and 4 floating petals
+                DrawCenterRecessRing(g, cx, cy, (orbR + petalInR) * 0.5f, scale, theme);
 
-                // 2. Main Liquid Glass disk
-                using (var outerPath = new GraphicsPath()) {
-                    outerPath.AddEllipse(cx - outerR, cy - outerR, outerR * 2f, outerR * 2f);
-
-                    GraphicsState saved = g.Save();
-                    g.SetClip(outerPath);
-
-                    if (frostedBackdrop != null) {
-                        g.DrawImage(frostedBackdrop, 0, 0, w, h);
-                    }
-
-                    RectangleF diskRect = new RectangleF(cx - outerR, cy - outerR, outerR * 2f, outerR * 2f);
-                    if (isLightBg) {
-                        Color cTop = Color.FromArgb(114, 255, 255, 255);
-                        Color cMid = st.IsEditMode
-                            ? Color.FromArgb(74, 255, 251, 235)
-                            : Color.FromArgb(66, 240, 248, 255);
-                        Color cBot = st.IsEditMode
-                            ? Color.FromArgb(104, 254, 240, 199)
-                            : Color.FromArgb(96, 212, 232, 255);
-                        using (var tint = new LinearGradientBrush(new PointF(cx - outerR, cy - outerR), new PointF(cx + outerR, cy + outerR), cTop, cBot)) {
-                            var blend = new ColorBlend(3);
-                            blend.Positions = new float[] { 0.0f, 0.50f, 1.0f };
-                            blend.Colors = new Color[] { cTop, cMid, cBot };
-                            tint.InterpolationColors = blend;
-                            g.FillRectangle(tint, diskRect);
-                        }
-                    } else {
-                        Color cTop = st.IsEditMode ? Color.FromArgb(100, 217, 170, 90) : Color.FromArgb(95, 160, 190, 230);
-                        Color cMid = st.IsEditMode ? Color.FromArgb(105, 48, 38, 24) : Color.FromArgb(96, 24, 34, 52);
-                        Color cBot = Color.FromArgb(132, 16, 22, 36);
-                        using (var tint = new LinearGradientBrush(new PointF(cx - outerR, cy - outerR), new PointF(cx + outerR, cy + outerR), cTop, cBot)) {
-                            var blend = new ColorBlend(3);
-                            blend.Positions = new float[] { 0.0f, 0.48f, 1.0f };
-                            blend.Colors = new Color[] { cTop, cMid, cBot };
-                            tint.InterpolationColors = blend;
-                            g.FillRectangle(tint, diskRect);
-                        }
-                    }
-
-                    // 4 Sector fills
-                    float[] startAngles = { -135f, -45f, 45f, 135f };
-                    for (int dir = 0; dir < 4; dir++) {
-                        RadialSlotConfig slot = (st.Wheel != null) ? st.Wheel.GetSlot(dir) : null;
-                        bool hasAction = (slot != null && !string.IsNullOrEmpty(slot.hotkey));
-                        bool isRecordingThis = ((int)st.RecordingDir == dir);
-                        bool isClearingThis = (st.HoldKind == HoldActionKind.ClearSlot && (int)st.HoldDir == dir && st.HoldProgress > 0f);
-                        bool isHighlighted = ((int)st.HighlightDir == dir) || (!st.IsEditMode && (int)ui.PressedSector == dir);
-                        bool isHovered = (!st.IsEditMode && st.RecordingDir == RadialDir.None && (int)ui.HoverSector == dir);
-
-                        using (var secPath = CreateRingSector(cx, cy, innerR + 1.5f * scale, outerR - 1.5f * scale, startAngles[dir], 90f)) {
-                            if (isClearingThis) {
-                                int a = 110 + (int)(110 * st.HoldProgress);
-                                using (var br = new LinearGradientBrush(diskRect, Color.FromArgb(a, 244, 63, 94), Color.FromArgb(Math.Min(235, a + 20), 220, 38, 38), 45f)) {
-                                    g.FillPath(br, secPath);
-                                }
-                            } else if (isRecordingThis) {
-                                using (var br = new LinearGradientBrush(diskRect, Color.FromArgb(205, 16, 185, 129), Color.FromArgb(220, 5, 150, 105), 45f)) {
-                                    g.FillPath(br, secPath);
-                                }
-                            } else if (isHighlighted) {
-                                Color c1 = hasAction ? Color.FromArgb(215, 14, 165, 233) : Color.FromArgb(145, 56, 189, 248);
-                                Color c2 = hasAction ? Color.FromArgb(232, 29, 78, 216) : Color.FromArgb(165, 37, 99, 235);
-                                using (var br = new LinearGradientBrush(diskRect, c1, c2, 45f)) {
-                                    g.FillPath(br, secPath);
-                                }
-                            } else if (isHovered) {
-                                Color c1 = hasAction ? Color.FromArgb(168, 56, 189, 248) : Color.FromArgb(120, 96, 165, 250);
-                                Color c2 = hasAction ? Color.FromArgb(192, 37, 99, 235) : Color.FromArgb(140, 59, 130, 246);
-                                using (var br = new LinearGradientBrush(diskRect, c1, c2, 45f)) {
-                                    g.FillPath(br, secPath);
-                                }
-                            } else if (!hasAction) {
-                                using (var dim = new SolidBrush(isLightBg ? Color.FromArgb(26, 148, 163, 184) : Color.FromArgb(30, 0, 0, 0))) {
-                                    g.FillPath(dim, secPath);
-                                }
-                            }
-                        }
-                    }
-
-                    // Top curved Liquid Glass dome sheen
-                    RectangleF sheenRect = new RectangleF(cx - outerR * 0.88f, cy - outerR * 0.96f, outerR * 1.76f, outerR * 1.05f);
-                    using (var sheenPath = new GraphicsPath()) {
-                        sheenPath.AddEllipse(sheenRect);
-                        using (var sheenBrush = new LinearGradientBrush(
-                            new PointF(cx, sheenRect.Top), new PointF(cx, sheenRect.Bottom),
-                            Color.FromArgb(isLightBg ? 128 : 58, 255, 255, 255),
-                            Color.FromArgb(0, 255, 255, 255))) {
-                            g.FillPath(sheenBrush, sheenPath);
-                        }
-                    }
-
-                    // Embossed diagonal glass seams
-                    double[] diagDeg = { 45, 135, 225, 315 };
-                    using (var seamDark = new Pen(isLightBg ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(75, 0, 0, 0), 1.2f * scale))
-                    using (var seamLight = new Pen(isLightBg ? Color.FromArgb(170, 255, 255, 255) : Color.FromArgb(70, 255, 255, 255), 1.1f * scale)) {
-                        for (int i = 0; i < diagDeg.Length; i++) {
-                            double rad = diagDeg[i] * Math.PI / 180.0;
-                            float cos = (float)Math.Cos(rad);
-                            float sin = (float)Math.Sin(rad);
-                            float x1 = cx + cos * (innerR + 2f * scale);
-                            float y1 = cy + sin * (innerR + 2f * scale);
-                            float x2 = cx + cos * (outerR - 2f * scale);
-                            float y2 = cy + sin * (outerR - 2f * scale);
-                            g.DrawLine(seamDark, x1, y1, x2, y2);
-                            g.DrawLine(seamLight, x1 + 0.8f * scale, y1 + 0.8f * scale, x2 + 0.8f * scale, y2 + 0.8f * scale);
-                        }
-                    }
-
-                    g.Restore(saved);
-
-                    // Outer Liquid Glass double-refraction specular rim
-                    Color refractColor = st.IsEditMode
-                        ? (isLightBg ? Color.FromArgb(170, 245, 158, 11) : Color.FromArgb(150, 251, 191, 36))
-                        : (isLightBg ? Color.FromArgb(125, 186, 230, 253) : Color.FromArgb(85, 125, 211, 252));
-                    using (var innerRefract = new Pen(refractColor, (st.IsEditMode ? 4.5f : 4.0f) * scale)) {
-                        g.DrawEllipse(innerRefract, cx - outerR + 3.0f * scale, cy - outerR + 3.0f * scale, (outerR - 3.0f * scale) * 2f, (outerR - 3.0f * scale) * 2f);
-                    }
-                    using (var rimGrad = new LinearGradientBrush(
-                        new PointF(cx - outerR, cy - outerR), new PointF(cx + outerR, cy + outerR),
-                        Color.FromArgb(252, 255, 255, 255),
-                        st.IsEditMode ? Color.FromArgb(220, 253, 224, 71) : Color.FromArgb(isLightBg ? 210 : 140, 224, 242, 254)))
-                    using (var rimPen = new Pen(rimGrad, 2.4f * scale)) {
-                        g.DrawEllipse(rimPen, cx - outerR + 1.2f * scale, cy - outerR + 1.2f * scale, (outerR - 1.2f * scale) * 2f, (outerR - 1.2f * scale) * 2f);
-                    }
-                    using (var outerHairline = new Pen(isLightBg ? Color.FromArgb(52, 15, 23, 42) : Color.FromArgb(95, 0, 0, 0), 1.0f * scale)) {
-                        g.DrawEllipse(outerHairline, cx - outerR, cy - outerR, outerR * 2f, outerR * 2f);
-                    }
-                }
-
-                // 3. Center glass droplet hub (draggable handle)
-                RectangleF hubRect = new RectangleF(cx - innerR, cy - innerR, innerR * 2f, innerR * 2f);
-                Color hubTop = ui.HoverCenter
-                    ? (isLightBg ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(200, 68, 84, 114))
-                    : (isLightBg ? Color.FromArgb(178, 255, 255, 255) : Color.FromArgb(165, 48, 60, 84));
-                Color hubBot = st.IsEditMode
-                    ? (isLightBg ? Color.FromArgb(175, 254, 243, 199) : Color.FromArgb(190, 68, 48, 20))
-                    : (ui.HoverCenter
-                        ? (isLightBg ? Color.FromArgb(185, 186, 230, 253) : Color.FromArgb(205, 28, 46, 74))
-                        : (isLightBg ? Color.FromArgb(145, 219, 234, 254) : Color.FromArgb(185, 18, 24, 38)));
-                Color hubRimCol = ui.HoverCenter
-                    ? (st.IsEditMode ? Color.FromArgb(245, 245, 158, 11) : Color.FromArgb(245, 14, 165, 233))
-                    : (isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255));
-
-                using (var hubFill = new LinearGradientBrush(new PointF(cx - innerR, cy - innerR), new PointF(cx + innerR, cy + innerR), hubTop, hubBot))
-                using (var hubRim = new Pen(hubRimCol, (ui.HoverCenter ? 2.6f : 2.0f) * scale))
-                using (var hubEdge = new Pen(isLightBg ? Color.FromArgb(46, 15, 23, 42) : Color.FromArgb(95, 0, 0, 0), 1.0f * scale)) {
-                    g.FillEllipse(hubFill, hubRect);
-                    g.DrawEllipse(hubRim, cx - innerR + 1.0f * scale, cy - innerR + 1.0f * scale, (innerR - 1.0f * scale) * 2f, (innerR - 1.0f * scale) * 2f);
-                    g.DrawEllipse(hubEdge, hubRect);
-                }
-
-                // 3b. Smooth 1.5s hold progress arc around center droplet
-                if (st.HoldProgress > 0.001f && st.HoldKind != HoldActionKind.None) {
-                    Color progCol = Color.FromArgb(245, 245, 158, 11);
-                    if (st.HoldKind == HoldActionKind.ClearSlot) progCol = Color.FromArgb(245, 239, 68, 68);
-                    else if (st.HoldKind == HoldActionKind.AddWheel) progCol = Color.FromArgb(245, 16, 185, 129);
-
-                    float pr = innerR - 2.5f * scale;
-                    using (var progPen = new Pen(progCol, 4.5f * scale)) {
-                        progPen.StartCap = LineCap.Round;
-                        progPen.EndCap = LineCap.Round;
-                        g.DrawArc(progPen, cx - pr, cy - pr, pr * 2f, pr * 2f, -90f, Math.Min(360f, st.HoldProgress * 360f));
-                    }
-                }
-
-                // Center hub text
-                string hubMain, hubSub;
-                if (st.HoldProgress > 0.001f && st.HoldKind != HoldActionKind.None) {
-                    if (st.HoldKind == HoldActionKind.ClearSlot) { hubMain = "清除"; hubSub = "保持按住"; }
-                    else if (st.HoldKind == HoldActionKind.AddWheel) { hubMain = "新增"; hubSub = "保持按住"; }
-                    else { hubMain = st.IsEditMode ? "退出" : "编辑"; hubSub = "保持按住"; }
-                } else if (st.RecordingDir != RadialDir.None) {
-                    hubMain = "录制";
-                    hubSub = "方向取消";
-                } else if (st.IsEditMode) {
-                    hubMain = "编辑";
-                    hubSub = ui.HoverCenter ? "按住拖动" : "长按主页退";
-                } else {
-                    hubMain = (st.WheelIndex + 1).ToString();
-                    hubSub = ui.HoverCenter ? "按住拖动" : "菜单关闭";
-                }
-
-                using (var hubMainFont = new Font(st.IsEditMode || st.HoldProgress > 0 ? "Microsoft YaHei UI" : "Segoe UI",
-                                                  (hubMain.Length > 1 ? 18f : 24f) * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var hubSubFont = new Font("Microsoft YaHei UI", 11.5f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var hubMainBrush = new SolidBrush(st.IsEditMode && st.HoldKind == HoldActionKind.None
-                    ? (isLightBg ? Color.FromArgb(245, 180, 83, 9) : Color.FromArgb(250, 251, 191, 36))
-                    : (isLightBg ? Color.FromArgb(245, 15, 23, 42) : Color.FromArgb(248, 248, 250, 252))))
-                using (var hubSubBrush = new SolidBrush(isLightBg ? Color.FromArgb(190, 51, 65, 85) : Color.FromArgb(200, 203, 213, 225))) {
-                    DrawCentered(g, hubMain, hubMainFont, hubMainBrush, cx, cy - 10f * scale);
-                    DrawCentered(g, hubSub, hubSubFont, hubSubBrush, cx, cy + 14f * scale);
-                }
-
-                // 4. Key-only sector text (dynamically scales & auto-fits so text never overflows at any zoom)
-                string[] arrows = { "▲", "▶", "▼", "◀" };
-                float textR = 109f * scale;
-                PointF[] centers = {
+                // 2. Four independent sculpted rounded-corner Liquid Glass petals (Up, Right, Down, Left)
+                float[] centerAngles = { -90f, 0f, 90f, 180f };
+                float textR = (petalInR + outerR) * 0.512f;
+                PointF[] petalCenters = {
                     new PointF(cx, cy - textR),
                     new PointF(cx + textR, cy),
                     new PointF(cx, cy + textR),
                     new PointF(cx - textR, cy)
                 };
 
-                using (var arrowFont = new Font("Segoe UI Symbol", 12f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var subFont = new Font("Microsoft YaHei UI", 11.5f * scale, FontStyle.Bold, GraphicsUnit.Pixel)) {
-                    for (int dir = 0; dir < 4; dir++) {
-                        RadialSlotConfig slot = (st.Wheel != null) ? st.Wheel.GetSlot(dir) : null;
-                        bool hasAction = (slot != null && !string.IsNullOrEmpty(slot.hotkey));
-                        bool isRecordingThis = ((int)st.RecordingDir == dir);
-                        bool isClearingThis = (st.HoldKind == HoldActionKind.ClearSlot && (int)st.HoldDir == dir && st.HoldProgress > 0f);
-                        bool isHighlighted = ((int)st.HighlightDir == dir) || (!st.IsEditMode && (int)ui.PressedSector == dir);
-                        bool isHovered = (!st.IsEditMode && st.RecordingDir == RadialDir.None && (int)ui.HoverSector == dir);
-                        bool activeWhite = isRecordingThis || isClearingThis || isHighlighted || isHovered;
+                for (int dir = 0; dir < 4; dir++) {
+                    RadialSlotConfig slot = (st.Wheel != null) ? st.Wheel.GetSlot(dir) : null;
+                    bool hasAction = (slot != null && !string.IsNullOrEmpty(slot.hotkey));
+                    bool isRecordingThis = ((int)st.RecordingDir == dir);
+                    bool isClearingThis = (st.HoldKind == HoldActionKind.ClearSlot && (int)st.HoldDir == dir && st.HoldProgress > 0f);
+                    bool isHighlighted = ((int)st.HighlightDir == dir) || (!st.IsEditMode && (int)ui.PressedSector == dir);
+                    bool isHovered = (!st.IsEditMode && st.RecordingDir == RadialDir.None && (int)ui.HoverSector == dir);
 
-                        string mainText;
-                        string subHint = "";
-                        if (isClearingThis) {
-                            mainText = "清除中...";
-                        } else if (isRecordingThis) {
-                            mainText = string.IsNullOrEmpty(st.RecordingPreview) ? "按键盘/鼠标" : st.RecordingPreview;
-                            subHint = "方向键取消";
-                        } else if (hasAction) {
-                            mainText = InputBridge.FormatComboForDisplay(slot.hotkey);
-                        } else {
-                            mainText = st.IsEditMode ? "+ 空" : "—";
-                        }
+                    DrawSculptedGlassPetal(
+                        g, frostedBackdrop, w, h, cx, cy, petalInR, outerR, centerAngles[dir], halfGap,
+                        scale, theme, dir, hasAction, isRecordingThis, isClearingThis, st.HoldProgress, isHighlighted, isHovered);
 
-                        Color arrowCol, keyCol, badgeBg, badgeBorder;
-                        if (activeWhite) {
-                            arrowCol = Color.White;
-                            keyCol = Color.White;
-                            badgeBg = Color.FromArgb(65, 255, 255, 255);
-                            badgeBorder = Color.FromArgb(145, 255, 255, 255);
-                        } else if (isLightBg) {
-                            arrowCol = st.IsEditMode
-                                ? Color.FromArgb(230, 217, 119, 6)
-                                : (hasAction ? Color.FromArgb(230, 2, 132, 199) : Color.FromArgb(100, 100, 116, 139));
-                            keyCol = hasAction ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(130, 100, 116, 139);
-                            badgeBg = hasAction ? Color.FromArgb(155, 255, 255, 255) : Color.FromArgb(60, 255, 255, 255);
-                            badgeBorder = hasAction ? Color.FromArgb(48, 15, 23, 42) : Color.FromArgb(28, 15, 23, 42);
-                        } else {
-                            arrowCol = st.IsEditMode
-                                ? Color.FromArgb(240, 251, 191, 36)
-                                : (hasAction ? Color.FromArgb(235, 56, 189, 248) : Color.FromArgb(95, 148, 163, 184));
-                            keyCol = hasAction ? Color.FromArgb(252, 248, 250, 252) : Color.FromArgb(125, 148, 163, 184);
-                            badgeBg = hasAction ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(24, 255, 255, 255);
-                            badgeBorder = hasAction ? Color.FromArgb(95, 255, 255, 255) : Color.FromArgb(40, 255, 255, 255);
-                        }
-
-                        float maxPillW = (dir == 0 || dir == 2) ? 148f * scale : 104f * scale;
-                        float keyPx = 20f;
-                        bool hasChinese = ContainsNonAscii(mainText);
-                        string fontFamily = hasChinese ? "Microsoft YaHei UI" : "Segoe UI";
-
-                        float tx = centers[dir].X;
-                        float ty = centers[dir].Y;
-
-                        Font keyFont = new Font(fontFamily, keyPx * scale, FontStyle.Bold, GraphicsUnit.Pixel);
-                        SizeF ks = g.MeasureString(mainText, keyFont);
-                        while (ks.Width > maxPillW - 14f * scale && keyPx > 7.5f) {
-                            keyFont.Dispose();
-                            keyPx -= 1.0f;
-                            keyFont = new Font(fontFamily, keyPx * scale, FontStyle.Bold, GraphicsUnit.Pixel);
-                            ks = g.MeasureString(mainText, keyFont);
-                        }
-
-                        using (keyFont)
-                        using (var ab = new SolidBrush(arrowCol))
-                        using (var kb = new SolidBrush(keyCol)) {
-                            DrawCentered(g, arrows[dir], arrowFont, ab, tx, ty - 24f * scale);
-
-                            if (hasAction || isRecordingThis || isClearingThis) {
-                                float bw = Math.Min(maxPillW, Math.Max(62f * scale, ks.Width + 16f * scale));
-                                float bh = 32f * scale;
-                                float bx = tx - bw / 2f;
-                                float by = ty - 10f * scale;
-                                using (var bp = CreateRoundedRect(bx, by, bw, bh, bh / 2f))
-                                using (var bbg = new SolidBrush(badgeBg))
-                                using (var bbd = new Pen(badgeBorder, 1.1f * scale)) {
-                                    g.FillPath(bbg, bp);
-                                    g.DrawPath(bbd, bp);
-                                }
-                                DrawCentered(g, mainText, keyFont, kb, tx, by + bh / 2f);
-                            } else {
-                                DrawCentered(g, mainText, keyFont, kb, tx, ty + 4f * scale);
-                            }
-
-                            if (!string.IsNullOrEmpty(subHint)) {
-                                DrawCentered(g, subHint, subFont, kb, tx, ty + 32f * scale);
-                            }
-                        }
-                    }
+                    DrawPetalContent(
+                        g, st, slot, dir, petalCenters[dir].X, petalCenters[dir].Y, scale, theme,
+                        hasAction, isRecordingThis, isClearingThis, isHighlighted, isHovered);
                 }
 
-                // 4b. Top-right circular Close (X) droplet button & Bottom-left circular Resize droplet handle
+                // 3. Center sculpted 3D crystal water-drop orb (draggable handle)
+                DrawCenterGlassOrb(g, st, frostedBackdrop, w, h, cx, cy, orbR, scale, theme, ui);
+
+                // 4. Top-right Close (X) & Bottom-left Resize crystal water-drop buttons
                 if (st.RecordingDir == RadialDir.None) {
-                    float cornerOff = outerR - 22f * scale; // tucked cleanly inside wheel bounding-box corners
-                    DrawCloseCircleButton(g, frostedBackdrop, w, h, cx + cornerOff, cy - cornerOff, scale, isLightBg, ui);
-                    DrawResizeCircleHandle(g, st, frostedBackdrop, w, h, cx - cornerOff, cy + cornerOff, scale, isLightBg, ui);
+                    float cornerOff = outerR - 20f * scale;
+                    DrawCloseCircleButton(g, frostedBackdrop, w, h, cx + cornerOff, cy - cornerOff, scale, theme, ui);
+                    DrawResizeCircleHandle(g, frostedBackdrop, w, h, cx - cornerOff, cy + cornerOff, scale, theme, ui);
                 }
 
-                // 5. Clean single-line bottom Liquid Glass pill ("轮盘 1/2" / "编辑模式 · 轮盘 1/2" / Toast)
-                bool hasToast = !string.IsNullOrEmpty(st.ToastText);
-                string wheelLabel = "轮盘 " + (st.WheelIndex + 1) + "/" + Math.Max(1, st.WheelCount);
-                string pillText;
-                if (hasToast) {
-                    pillText = st.ToastText;
-                } else if (st.RecordingDir != RadialDir.None) {
-                    pillText = "录制中  ·  " + wheelLabel;
-                } else if (st.IsEditMode) {
-                    pillText = "编辑模式  ·  " + wheelLabel;
-                } else {
-                    pillText = wheelLabel;
-                }
+                // 5. Bottom clickable crystal capsule ("轮盘 1/2" / "编辑模式 · 轮盘 1/2" / Toast)
+                DrawBottomWheelPill(g, st, frostedBackdrop, w, h, cx, cy + outerR + 20f * scale, scale, theme, ui);
 
-                float pillH = 44f * scale;
-                float pillY = cy + outerR + 20f * scale;
-                using (var fMain = new Font("Microsoft YaHei UI", 16f * scale, FontStyle.Bold, GraphicsUnit.Pixel)) {
-                    SizeF pts = g.MeasureString(pillText, fMain);
-                    float pillW = Math.Max(156f * scale, Math.Min(336f * scale, pts.Width + 44f * scale));
-                    float pillX = cx - pillW / 2f;
-                    bool pillClickable = (st.RecordingDir == RadialDir.None);
-                    bool pillHover = pillClickable && ui.HoverWheelPill;
-                    if (pillClickable) {
-                        ui.WheelPillRect = new RectangleF(pillX, pillY, pillW, pillH);
-                    }
-
-                    using (var ps = CreateRoundedRect(pillX, pillY + 4f * scale, pillW, pillH, pillH / 2f))
-                    using (var psb = new SolidBrush(Color.FromArgb(isLightBg ? 32 : 70, 15, 23, 42))) {
-                        g.FillPath(psb, ps);
-                    }
-
-                    using (var pillPath = CreateRoundedRect(pillX, pillY, pillW, pillH, pillH / 2f)) {
-                        GraphicsState savedPill = g.Save();
-                        g.SetClip(pillPath);
-                        if (frostedBackdrop != null) {
-                            g.DrawImage(frostedBackdrop, 0, 0, w, h);
-                        }
-                        Color pTop = pillHover
-                            ? (isLightBg ? Color.FromArgb(205, 255, 255, 255) : Color.FromArgb(180, 62, 76, 104))
-                            : (isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(135, 45, 55, 76));
-                        Color pBot = st.IsEditMode
-                            ? (pillHover
-                                ? (isLightBg ? Color.FromArgb(190, 253, 230, 138) : Color.FromArgb(195, 92, 62, 22))
-                                : (isLightBg ? Color.FromArgb(145, 254, 240, 199) : Color.FromArgb(165, 66, 46, 20)))
-                            : (pillHover
-                                ? (isLightBg ? Color.FromArgb(175, 186, 230, 253) : Color.FromArgb(190, 28, 48, 78))
-                                : (isLightBg ? Color.FromArgb(120, 214, 234, 255) : Color.FromArgb(158, 20, 27, 42)));
-                        using (var pillTint = new LinearGradientBrush(new PointF(pillX, pillY), new PointF(pillX, pillY + pillH), pTop, pBot)) {
-                            g.FillRectangle(pillTint, pillX, pillY, pillW, pillH);
-                        }
-                        g.Restore(savedPill);
-
-                        Color pillRimCol = pillHover
-                            ? (st.IsEditMode ? Color.FromArgb(255, 245, 158, 11) : Color.FromArgb(245, 14, 165, 233))
-                            : (st.IsEditMode
-                                ? Color.FromArgb(220, 245, 158, 11)
-                                : (isLightBg ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255)));
-                        using (var pillRim = new Pen(pillRimCol, (pillHover ? 2.2f : 1.8f) * scale))
-                        using (var pillHair = new Pen(isLightBg ? Color.FromArgb(45, 15, 23, 42) : Color.FromArgb(80, 0, 0, 0), 1.0f * scale)) {
-                            g.DrawPath(pillRim, pillPath);
-                            g.DrawPath(pillHair, pillPath);
-                        }
-                    }
-
-                    using (var bMain = new SolidBrush(isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252))) {
-                        DrawCentered(g, pillText, fMain, bMain, cx, pillY + pillH / 2f);
-                    }
-                }
-
-                // 6. Right-side Liquid Glass Guide Card (or minimized upper-right Liquid Glass square well clear of Close X)
+                // 6. Right-side crystal Guide Card or Minimized crystal square
                 float sideX = cx + outerR + 26f * scale;
                 if (ui.GuideMinimized && st.RecordingDir == RadialDir.None) {
-                    DrawMinimizedGuideSquare(g, st, frostedBackdrop, w, h, sideX, cy - outerR + 6f * scale, scale, isLightBg, ui);
+                    DrawMinimizedGuideSquare(g, st, frostedBackdrop, w, h, sideX, cy - outerR + 6f * scale, scale, theme, ui);
                 } else {
-                    DrawSideGuideCard(g, st, frostedBackdrop, w, h, sideX, cy, scale, isLightBg, ui);
+                    DrawSideGuideCard(g, st, frostedBackdrop, w, h, sideX, cy, scale, theme, ui);
                 }
             }
 
             return bmp;
         }
 
-        private static void DrawCloseCircleButton(
-            Graphics g, Bitmap frostedBackdrop, int canvasW, int canvasH,
-            float bx, float by, float scale, bool isLightBg, OverlayUiState ui) {
-
-            float r = 16.5f * scale;
-            ui.CloseBtnRect = new RectangleF(bx - r - 3f * scale, by - r - 3f * scale, (r + 3f * scale) * 2f, (r + 3f * scale) * 2f);
-
-            // Soft shadow
-            using (var sh = new SolidBrush(Color.FromArgb(isLightBg ? 28 : 60, 15, 23, 42))) {
-                g.FillEllipse(sh, bx - r - 1f * scale, by - r + 2.5f * scale, (r + 1f * scale) * 2f, (r + 1f * scale) * 2f);
+        private static void DrawCenterRecessRing(Graphics g, float cx, float cy, float ringR, float scale, GlassTheme theme) {
+            using (var softRing = new Pen(Color.FromArgb(theme.IsLightBg ? 66 : 52, theme.RimRefract), 7.5f * scale))
+            using (var whiteGlow = new Pen(Color.FromArgb(theme.IsLightBg ? 190 : 120, 255, 255, 255), 1.6f * scale))
+            using (var outerHair = new Pen(Color.FromArgb(theme.IsLightBg ? 95 : 80, theme.OuterEdge), 1.0f * scale)) {
+                g.DrawEllipse(softRing, cx - ringR, cy - ringR, ringR * 2f, ringR * 2f);
+                g.DrawEllipse(whiteGlow, cx - (ringR - 1.6f * scale), cy - (ringR - 1.6f * scale), (ringR - 1.6f * scale) * 2f, (ringR - 1.6f * scale) * 2f);
+                g.DrawEllipse(outerHair, cx - (ringR + 3.2f * scale), cy - (ringR + 3.2f * scale), (ringR + 3.2f * scale) * 2f, (ringR + 3.2f * scale) * 2f);
             }
+        }
 
-            using (var path = new GraphicsPath()) {
-                path.AddEllipse(bx - r, by - r, r * 2f, r * 2f);
+        private static void DrawSculptedGlassPetal(
+            Graphics g, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float cx, float cy, float rIn, float rOut, float centerDeg, float halfGap,
+            float scale, GlassTheme theme, int dir, bool hasAction,
+            bool isRecording, bool isClearing, float clearProgress, bool isHighlighted, bool isHovered) {
+
+            float crOut = 19f * scale;
+            float crIn = 14f * scale;
+
+            using (var petalPath = CreateRoundedSectorPath(cx, cy, rIn, rOut, centerDeg, halfGap, crIn, crOut)) {
+                RectangleF bounds = petalPath.GetBounds();
+                if (bounds.Width < 4f || bounds.Height < 4f) return;
+
+                // A. Soft luminous colored caustic drop shadow (offset gently down-right like reference)
+                int shadowBaseA = theme.IsLightBg ? 34 : 58;
+                for (int i = 4; i >= 1; i--) {
+                    float ox = (1.6f + i * 1.4f) * scale;
+                    float oy = (2.8f + i * 2.1f) * scale;
+                    using (var sp = (GraphicsPath)petalPath.Clone())
+                    using (var m = new Matrix())
+                    using (var sb = new SolidBrush(Color.FromArgb(shadowBaseA / i, theme.ShadowRgb))) {
+                        m.Translate(ox, oy);
+                        sp.Transform(m);
+                        g.FillPath(sb, sp);
+                    }
+                }
+
+                // B. Crystal glass body clipped cleanly to the rounded petal
                 GraphicsState saved = g.Save();
-                g.SetClip(path);
+                g.SetClip(petalPath);
+
                 if (frostedBackdrop != null) {
                     g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
                 }
-                Color fillTop, fillBot;
-                if (ui.HoverClose) {
-                    fillTop = Color.FromArgb(225, 248, 113, 113);
-                    fillBot = Color.FromArgb(235, 220, 38, 38);
-                } else if (isLightBg) {
-                    fillTop = Color.FromArgb(195, 255, 255, 255);
-                    fillBot = Color.FromArgb(165, 226, 238, 252);
+
+                // Body gradient (airy crystal tint or active highlight state)
+                if (isClearing) {
+                    int a = 128 + (int)(100 * clearProgress);
+                    using (var br = new LinearGradientBrush(bounds, Color.FromArgb(a, 251, 113, 133), Color.FromArgb(Math.Min(238, a + 22), 225, 29, 72), 45f)) {
+                        g.FillRectangle(br, bounds);
+                    }
+                } else if (isRecording) {
+                    using (var br = new LinearGradientBrush(bounds, Color.FromArgb(196, 52, 211, 153), Color.FromArgb(222, 5, 150, 105), 45f)) {
+                        g.FillRectangle(br, bounds);
+                    }
+                } else if (isHighlighted) {
+                    Color c1 = hasAction ? theme.PressTop : Color.FromArgb(158, 96, 185, 248);
+                    Color c2 = hasAction ? theme.PressBot : Color.FromArgb(182, 56, 132, 236);
+                    using (var br = new LinearGradientBrush(bounds, c1, c2, 45f)) {
+                        g.FillRectangle(br, bounds);
+                    }
+                } else if (isHovered) {
+                    Color c1 = hasAction ? theme.HoverTop : Color.FromArgb(128, 120, 198, 252);
+                    Color c2 = hasAction ? theme.HoverBot : Color.FromArgb(152, 68, 146, 244);
+                    using (var br = new LinearGradientBrush(bounds, c1, c2, 45f)) {
+                        g.FillRectangle(br, bounds);
+                    }
                 } else {
-                    fillTop = Color.FromArgb(165, 58, 68, 92);
-                    fillBot = Color.FromArgb(190, 24, 30, 44);
+                    Color cTop = hasAction ? theme.FillTop : Color.FromArgb(Math.Max(50, theme.FillTop.A - 28), theme.FillTop);
+                    Color cMid = hasAction ? theme.FillMid : Color.FromArgb(Math.Max(40, theme.FillMid.A - 26), theme.FillMid);
+                    Color cBot = hasAction ? theme.FillBot : Color.FromArgb(Math.Max(60, theme.FillBot.A - 32), theme.FillBot);
+                    using (var br = new LinearGradientBrush(new PointF(bounds.Left, bounds.Top), new PointF(bounds.Right, bounds.Bottom), cTop, cBot)) {
+                        var blend = new ColorBlend(3);
+                        blend.Positions = new float[] { 0.0f, 0.50f, 1.0f };
+                        blend.Colors = new Color[] { cTop, cMid, cBot };
+                        br.InterpolationColors = blend;
+                        g.FillRectangle(br, bounds);
+                    }
                 }
-                using (var br = new LinearGradientBrush(new PointF(bx - r, by - r), new PointF(bx + r, by + r), fillTop, fillBot)) {
-                    g.FillRectangle(br, bx - r, by - r, r * 2f, r * 2f);
+
+                // Thick inner Fresnel glass refraction wall (signature sculptural edge depth)
+                bool vividState = isClearing || isRecording || isHighlighted || isHovered;
+                Color fresnelCol = vividState ? Color.FromArgb(115, 255, 255, 255) : theme.RimRefract;
+                using (var fresnelPen = new Pen(fresnelCol, 11.5f * scale)) {
+                    fresnelPen.LineJoin = LineJoin.Round;
+                    g.DrawPath(fresnelPen, petalPath);
                 }
+
+                // Soft glossy upper-left curved meniscus sheen inside each petal
+                RectangleF sheenRect = new RectangleF(
+                    bounds.Left - bounds.Width * 0.08f,
+                    bounds.Top - bounds.Height * 0.25f,
+                    bounds.Width * 1.16f,
+                    bounds.Height * 0.72f);
+                using (var sheenPath = new GraphicsPath()) {
+                    sheenPath.AddEllipse(sheenRect);
+                    using (var sheenBr = new LinearGradientBrush(
+                        new PointF(sheenRect.Left, sheenRect.Top), new PointF(sheenRect.Left, sheenRect.Bottom),
+                        Color.FromArgb(vividState ? 112 : (theme.IsLightBg ? 152 : 76), 255, 255, 255),
+                        Color.FromArgb(0, 255, 255, 255))) {
+                        g.FillPath(sheenBr, sheenPath);
+                    }
+                }
+
+                // Crisp inset second glass wall (double-bevel refraction seen on every petal in reference)
+                float inset = 3.2f * scale;
+                using (var innerWall = CreateRoundedSectorPath(
+                    cx, cy, rIn + inset, rOut - inset, centerDeg, halfGap + inset,
+                    Math.Max(4f * scale, crIn - inset), Math.Max(6f * scale, crOut - inset)))
+                using (var wallGrad = new LinearGradientBrush(
+                    new PointF(bounds.Left, bounds.Top), new PointF(bounds.Right, bounds.Bottom),
+                    theme.InnerWhite,
+                    vividState ? Color.FromArgb(200, 255, 255, 255) : theme.CausticEdge))
+                using (var wallPen = new Pen(wallGrad, 2.0f * scale)) {
+                    wallPen.LineJoin = LineJoin.Round;
+                    g.DrawPath(wallPen, innerWall);
+                }
+
+                // Delicate water-drop micro-bubbles tucked near petal edges (signature reference touch)
+                if (!isClearing && !isRecording) {
+                    DrawPetalMicroBubbles(g, cx, cy, rIn, rOut, centerDeg, scale, theme, vividState);
+                }
+
                 g.Restore(saved);
 
-                Color rimCol = ui.HoverClose
-                    ? Color.FromArgb(245, 254, 202, 202)
-                    : (isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(165, 255, 255, 255));
-                using (var rim = new Pen(rimCol, 1.6f * scale))
-                using (var hair = new Pen(isLightBg ? Color.FromArgb(48, 15, 23, 42) : Color.FromArgb(90, 0, 0, 0), 1.0f * scale)) {
-                    g.DrawEllipse(rim, bx - r + 0.8f * scale, by - r + 0.8f * scale, (r - 0.8f * scale) * 2f, (r - 0.8f * scale) * 2f);
-                    g.DrawEllipse(hair, bx - r, by - r, r * 2f, r * 2f);
+                // C. Crisp outer crystal edge + directional specular highlight
+                using (var specGrad = new LinearGradientBrush(
+                    new PointF(bounds.Left, bounds.Top), new PointF(bounds.Right, bounds.Bottom),
+                    Color.FromArgb(vividState ? 245 : 235, 255, 255, 255),
+                    vividState ? Color.FromArgb(190, 255, 255, 255) : Color.FromArgb(theme.IsLightBg ? 195 : 155, theme.OuterEdge)))
+                using (var specPen = new Pen(specGrad, 2.0f * scale))
+                using (var outerPen = new Pen(vividState ? Color.FromArgb(165, 255, 255, 255) : theme.OuterEdge, 1.15f * scale)) {
+                    specPen.LineJoin = LineJoin.Round;
+                    outerPen.LineJoin = LineJoin.Round;
+                    g.DrawPath(specPen, petalPath);
+                    g.DrawPath(outerPen, petalPath);
+                }
+            }
+        }
+
+        private static void DrawPetalMicroBubbles(
+            Graphics g, float cx, float cy, float rIn, float rOut, float centerDeg,
+            float scale, GlassTheme theme, bool vivid) {
+            // Two tiny symmetric/organic pinpoint water bubbles near outer curve of each petal
+            float[,] offsets = {
+                { -21f, 0.78f, 2.3f },
+                {  23f, 0.56f, 1.8f },
+                {  14f, 0.84f, 1.35f }
+            };
+            Color rimCol = vivid ? Color.FromArgb(145, 255, 255, 255) : Color.FromArgb(theme.IsLightBg ? 130 : 105, theme.OuterEdge);
+            using (var rimPen = new Pen(rimCol, 0.85f * scale))
+            using (var glintBrush = new SolidBrush(Color.FromArgb(225, 255, 255, 255))) {
+                for (int i = 0; i < offsets.GetLength(0); i++) {
+                    double rad = (centerDeg + offsets[i, 0]) * Math.PI / 180.0;
+                    float r = rIn + (rOut - rIn) * offsets[i, 1];
+                    float br = offsets[i, 2] * scale;
+                    float bx = cx + (float)Math.Cos(rad) * r;
+                    float by = cy + (float)Math.Sin(rad) * r;
+                    g.DrawEllipse(rimPen, bx - br, by - br, br * 2f, br * 2f);
+                    float gr = Math.Max(0.8f * scale, br * 0.42f);
+                    g.FillEllipse(glintBrush, bx - br * 0.45f, by - br * 0.45f, gr, gr);
+                }
+            }
+        }
+
+        private static void DrawPetalContent(
+            Graphics g, RadialViewState st, RadialSlotConfig slot, int dir,
+            float tx, float ty, float scale, GlassTheme theme,
+            bool hasAction, bool isRecording, bool isClearing, bool isHighlighted, bool isHovered) {
+
+            bool activeWhite = isRecording || isClearing || isHighlighted || isHovered;
+            string mainText;
+            string subHint = "";
+            if (isClearing) {
+                mainText = "清除中...";
+            } else if (isRecording) {
+                mainText = string.IsNullOrEmpty(st.RecordingPreview) ? "按键盘/鼠标" : st.RecordingPreview;
+                subHint = "方向键取消";
+            } else if (hasAction) {
+                mainText = InputBridge.FormatComboForDisplay(slot.hotkey);
+            } else {
+                mainText = st.IsEditMode ? "+ 空" : "—";
+            }
+
+            Color chevCol = activeWhite
+                ? Color.White
+                : (hasAction ? theme.ChevronCol : Color.FromArgb(135, theme.TextSecondary));
+            Color txtCol = activeWhite
+                ? Color.White
+                : (hasAction ? theme.TextPrimary : Color.FromArgb(150, theme.TextSecondary));
+
+            // Clean minimalist chevron matching reference image proportions
+            float chevY = ty - (string.IsNullOrEmpty(subHint) ? 16f : 23f) * scale;
+            DrawVectorChevron(g, dir, tx, chevY, 7.2f * scale, chevCol, 2.7f * scale);
+
+            // Auto-fit crisp hotkey text directly inside crystal petal (no bulky opaque box)
+            float maxTextW = (dir == 0 || dir == 2) ? 140f * scale : 82f * scale;
+            float keyPx = (dir == 0 || dir == 2) ? 20f : 18.5f;
+            bool hasChinese = ContainsNonAscii(mainText);
+            string fontFamily = hasChinese ? "Microsoft YaHei UI" : "Segoe UI";
+
+            Font keyFont = new Font(fontFamily, keyPx * scale, FontStyle.Bold, GraphicsUnit.Pixel);
+            SizeF ks = g.MeasureString(mainText, keyFont);
+            while (ks.Width > maxTextW && keyPx > 8.5f) {
+                keyFont.Dispose();
+                keyPx -= 1.0f;
+                keyFont = new Font(fontFamily, keyPx * scale, FontStyle.Bold, GraphicsUnit.Pixel);
+                ks = g.MeasureString(mainText, keyFont);
+            }
+
+            float textY = ty + (string.IsNullOrEmpty(subHint) ? 10f : 3f) * scale;
+
+            using (keyFont)
+            using (var kb = new SolidBrush(txtCol)) {
+                // Whisper-soft halo behind text ensures effortless legibility over busy desktops without hiding glass
+                Color haloCol = activeWhite
+                    ? Color.FromArgb(55, 10, 36, 78)
+                    : (theme.IsLightBg ? Color.FromArgb(125, 255, 255, 255) : Color.FromArgb(110, 8, 18, 34));
+                using (var hb = new SolidBrush(haloCol)) {
+                    DrawCentered(g, mainText, keyFont, hb, tx, textY + 1.0f * scale);
+                }
+                DrawCentered(g, mainText, keyFont, kb, tx, textY);
+
+                if (!string.IsNullOrEmpty(subHint)) {
+                    using (var subFont = new Font("Microsoft YaHei UI", 11f * scale, FontStyle.Bold, GraphicsUnit.Pixel)) {
+                        DrawCentered(g, subHint, subFont, kb, tx, ty + 26f * scale);
+                    }
+                }
+            }
+        }
+
+        private static void DrawVectorChevron(Graphics g, int dir, float cx, float cy, float sz, Color col, float strokeW) {
+            PointF[] pts;
+            if (dir == 0) { // Up ^
+                pts = new PointF[] { new PointF(cx - sz, cy + sz * 0.42f), new PointF(cx, cy - sz * 0.48f), new PointF(cx + sz, cy + sz * 0.42f) };
+            } else if (dir == 1) { // Right >
+                pts = new PointF[] { new PointF(cx - sz * 0.42f, cy - sz), new PointF(cx + sz * 0.48f, cy), new PointF(cx - sz * 0.42f, cy + sz) };
+            } else if (dir == 2) { // Down v
+                pts = new PointF[] { new PointF(cx - sz, cy - sz * 0.42f), new PointF(cx, cy + sz * 0.48f), new PointF(cx + sz, cy - sz * 0.42f) };
+            } else { // Left <
+                pts = new PointF[] { new PointF(cx + sz * 0.42f, cy - sz), new PointF(cx - sz * 0.48f, cy), new PointF(cx + sz * 0.42f, cy + sz) };
+            }
+            using (var pen = new Pen(col, strokeW)) {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawLines(pen, pts);
+            }
+        }
+
+        private static void DrawCenterGlassOrb(
+            Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float cx, float cy, float orbR, float scale, GlassTheme theme, OverlayUiState ui) {
+
+            DrawSculptedGlassOrb(
+                g, frostedBackdrop, canvasW, canvasH, cx, cy, orbR, scale, theme,
+                ui.HoverCenter, false, Color.Empty, Color.Empty);
+
+            // Smooth 1.5s hold progress arc wrapping center crystal orb
+            if (st.HoldProgress > 0.001f && st.HoldKind != HoldActionKind.None) {
+                Color progCol = Color.FromArgb(245, 245, 148, 32);
+                if (st.HoldKind == HoldActionKind.ClearSlot) progCol = Color.FromArgb(245, 239, 68, 68);
+                else if (st.HoldKind == HoldActionKind.AddWheel) progCol = Color.FromArgb(245, 16, 185, 129);
+
+                float pr = orbR - 2.5f * scale;
+                using (var progPen = new Pen(progCol, 4.2f * scale)) {
+                    progPen.StartCap = LineCap.Round;
+                    progPen.EndCap = LineCap.Round;
+                    g.DrawArc(progPen, cx - pr, cy - pr, pr * 2f, pr * 2f, -90f, Math.Min(360f, st.HoldProgress * 360f));
                 }
             }
 
-            // Crisp vector 'X'
-            float arm = 5.8f * scale;
-            Color xCol = ui.HoverClose
-                ? Color.White
-                : (isLightBg ? Color.FromArgb(230, 51, 65, 85) : Color.FromArgb(235, 241, 245, 249));
+            string hubMain, hubSub;
+            if (st.HoldProgress > 0.001f && st.HoldKind != HoldActionKind.None) {
+                if (st.HoldKind == HoldActionKind.ClearSlot) { hubMain = "清除"; hubSub = "保持按住"; }
+                else if (st.HoldKind == HoldActionKind.AddWheel) { hubMain = "新增"; hubSub = "保持按住"; }
+                else { hubMain = st.IsEditMode ? "退出" : "编辑"; hubSub = "保持按住"; }
+            } else if (st.RecordingDir != RadialDir.None) {
+                hubMain = "录制";
+                hubSub = "方向取消";
+            } else if (st.IsEditMode) {
+                hubMain = "编辑";
+                hubSub = ui.HoverCenter ? "按住拖动" : "长按主页退";
+            } else {
+                hubMain = (st.WheelIndex + 1).ToString();
+                hubSub = ui.HoverCenter ? "按住拖动" : "菜单关闭";
+            }
+
+            using (var hubMainFont = new Font(st.IsEditMode || st.HoldProgress > 0 ? "Microsoft YaHei UI" : "Segoe UI",
+                                              (hubMain.Length > 1 ? 17.5f : 23f) * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var hubSubFont = new Font("Microsoft YaHei UI", 10.8f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var hubMainBrush = new SolidBrush(theme.TextPrimary))
+            using (var hubSubBrush = new SolidBrush(theme.TextSecondary)) {
+                DrawCentered(g, hubMain, hubMainFont, hubMainBrush, cx, cy - 9f * scale);
+                DrawCentered(g, hubSub, hubSubFont, hubSubBrush, cx, cy + 13f * scale);
+            }
+        }
+
+        // Reusable sculpted 3D crystal water-drop orb (used by Center Hub, Close X button, and Resize handle)
+        private static void DrawSculptedGlassOrb(
+            Graphics g, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float cx, float cy, float r, float scale, GlassTheme theme,
+            bool isHover, bool useCustomTint, Color customTop, Color customBot) {
+
+            // 1. Soft colored caustic drop shadow
+            int shadowA = theme.IsLightBg ? 34 : 58;
+            for (int i = 3; i >= 1; i--) {
+                float exp = i * 1.6f * scale;
+                float ox = (1.0f + i * 0.9f) * scale;
+                float oy = (2.0f + i * 1.4f) * scale;
+                using (var sb = new SolidBrush(Color.FromArgb(shadowA / i, theme.ShadowRgb))) {
+                    g.FillEllipse(sb, cx - r - exp + ox, cy - r - exp + oy, (r + exp) * 2f, (r + exp) * 2f);
+                }
+            }
+
+            RectangleF rect = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
+            using (var orbPath = new GraphicsPath()) {
+                orbPath.AddEllipse(rect);
+                GraphicsState saved = g.Save();
+                g.SetClip(orbPath);
+
+                if (frostedBackdrop != null) {
+                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
+                }
+
+                if (useCustomTint) {
+                    using (var br = new LinearGradientBrush(new PointF(cx - r, cy - r), new PointF(cx + r, cy + r), customTop, customBot)) {
+                        g.FillEllipse(br, rect);
+                    }
+                } else {
+                    // Radial Fresnel sphere body: airy transparent center deepening smoothly toward refractive perimeter
+                    using (var pgb = new PathGradientBrush(orbPath)) {
+                        pgb.CenterPoint = new PointF(cx - r * 0.16f, cy - r * 0.18f);
+                        pgb.CenterColor = isHover
+                            ? Color.FromArgb(Math.Min(235, theme.FillTop.A + 34), theme.FillTop)
+                            : Color.FromArgb(Math.Max(70, theme.FillTop.A - 36), theme.FillTop);
+                        Color rimFill = isHover
+                            ? Color.FromArgb(Math.Min(235, theme.FillBot.A + 38), theme.FillBot)
+                            : theme.FillBot;
+                        pgb.SurroundColors = new Color[] { rimFill };
+                        g.FillEllipse(pgb, rect);
+                    }
+                }
+
+                // Thick inner Fresnel wall refraction band
+                Color innerRefractCol = useCustomTint ? Color.FromArgb(120, 255, 255, 255) : theme.RimRefract;
+                using (var fresnel = new Pen(innerRefractCol, Math.Max(2.6f * scale, r * 0.19f))) {
+                    g.DrawEllipse(fresnel, rect);
+                }
+
+                // Signature curved glossy top-left lens crescent arc (crisp 3D dewdrop dome, keeps center clear)
+                float arcR = r - Math.Max(3.4f * scale, r * 0.14f);
+                using (var domeArc = new Pen(Color.FromArgb(useCustomTint ? 175 : (theme.IsLightBg ? 235 : 145), 255, 255, 255), Math.Max(2.6f * scale, r * 0.125f))) {
+                    domeArc.StartCap = LineCap.Round;
+                    domeArc.EndCap = LineCap.Round;
+                    g.DrawArc(domeArc, cx - arcR, cy - arcR, arcR * 2f, arcR * 2f, 198f, 62f);
+                }
+                // Secondary crisp inner refraction depth ring along perimeter
+                float depthR = r - Math.Max(1.6f * scale, r * 0.055f);
+                using (var depthPen = new Pen(useCustomTint ? Color.FromArgb(95, 255, 255, 255) : Color.FromArgb(theme.IsLightBg ? 150 : 120, theme.OuterEdge), Math.Max(1.4f * scale, r * 0.05f))) {
+                    g.DrawEllipse(depthPen, cx - depthR, cy - depthR, depthR * 2f, depthR * 2f);
+                }
+
+                // Bright bottom-right caustic bounce arc (light exiting bottom-right of water droplet)
+                float bounceR = r - Math.Max(2.4f * scale, r * 0.095f);
+                using (var bouncePen = new Pen(Color.FromArgb(useCustomTint ? 200 : 235, 255, 255, 255), Math.Max(1.7f * scale, r * 0.068f))) {
+                    bouncePen.StartCap = LineCap.Round;
+                    bouncePen.EndCap = LineCap.Round;
+                    g.DrawArc(bouncePen, cx - bounceR, cy - bounceR, bounceR * 2f, bounceR * 2f, 18f, 66f);
+                }
+
+                // Inset second crystal wall circle
+                float inset = Math.Max(1.6f * scale, r * 0.075f);
+                using (var innerGrad = new LinearGradientBrush(
+                    new PointF(cx - r, cy - r), new PointF(cx + r, cy + r),
+                    theme.InnerWhite, useCustomTint ? Color.FromArgb(190, 255, 255, 255) : theme.CausticEdge))
+                using (var innerPen = new Pen(innerGrad, Math.Max(1.2f * scale, r * 0.045f))) {
+                    g.DrawEllipse(innerPen, cx - (r - inset), cy - (r - inset), (r - inset) * 2f, (r - inset) * 2f);
+                }
+
+                g.Restore(saved);
+
+                // Outer crisp crystal rim
+                Color edgeCol = isHover && !useCustomTint ? theme.AccentRim : (useCustomTint ? Color.FromArgb(200, 255, 255, 255) : theme.OuterEdge);
+                using (var outerSpec = new Pen(Color.FromArgb(235, 255, 255, 255), 1.8f * scale))
+                using (var outerHair = new Pen(edgeCol, (isHover ? 1.5f : 1.15f) * scale)) {
+                    g.DrawEllipse(outerSpec, cx - r + 0.7f * scale, cy - r + 0.7f * scale, (r - 0.7f * scale) * 2f, (r - 0.7f * scale) * 2f);
+                    g.DrawEllipse(outerHair, rect);
+                }
+            }
+        }
+
+        // Reusable sculpted rounded-rect Liquid Glass surface (used by Bottom Pill, Guide Card, and Minimized Badge)
+        private static void DrawSculptedRoundedRectGlass(
+            Graphics g, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float x, float y, float w, float h, float radius, float scale,
+            GlassTheme theme, bool isHover, bool isRecordingAccent) {
+
+            float r = Math.Min(radius, Math.Min(w, h) * 0.5f);
+
+            // 1. Colored caustic drop shadow
+            int shadowA = theme.IsLightBg ? 28 : 54;
+            Color shCol = isRecordingAccent ? Color.FromArgb(255, 16, 185, 129) : theme.ShadowRgb;
+            for (int i = 3; i >= 1; i--) {
+                float exp = i * 2.0f * scale;
+                float ox = (1.0f + i * 0.8f) * scale;
+                float oy = (2.2f + i * 1.5f) * scale;
+                using (var sp = CreateRoundedRect(x - exp + ox, y - exp + oy, w + exp * 2f, h + exp * 2f, r + exp))
+                using (var sb = new SolidBrush(Color.FromArgb(shadowA / i, shCol))) {
+                    g.FillPath(sb, sp);
+                }
+            }
+
+            using (var path = CreateRoundedRect(x, y, w, h, r)) {
+                GraphicsState saved = g.Save();
+                g.SetClip(path);
+
+                if (frostedBackdrop != null) {
+                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
+                }
+
+                // Crystal body gradient
+                Color cTop, cMid, cBot;
+                if (isRecordingAccent) {
+                    cTop = theme.IsLightBg ? Color.FromArgb(164, 236, 253, 245) : Color.FromArgb(148, 22, 74, 58);
+                    cMid = theme.IsLightBg ? Color.FromArgb(136, 209, 250, 229) : Color.FromArgb(142, 16, 56, 46);
+                    cBot = theme.IsLightBg ? Color.FromArgb(172, 167, 243, 208) : Color.FromArgb(174, 12, 42, 34);
+                } else if (isHover) {
+                    cTop = Color.FromArgb(Math.Min(230, theme.FillTop.A + 38), theme.FillTop);
+                    cMid = Color.FromArgb(Math.Min(215, theme.FillMid.A + 36), theme.FillMid);
+                    cBot = Color.FromArgb(Math.Min(232, theme.FillBot.A + 34), theme.FillBot);
+                } else {
+                    cTop = theme.FillTop;
+                    cMid = theme.FillMid;
+                    cBot = theme.FillBot;
+                }
+
+                using (var tint = new LinearGradientBrush(new PointF(x, y), new PointF(x + w, y + h), cTop, cBot)) {
+                    var blend = new ColorBlend(3);
+                    blend.Positions = new float[] { 0.0f, 0.50f, 1.0f };
+                    blend.Colors = new Color[] { cTop, cMid, cBot };
+                    tint.InterpolationColors = blend;
+                    g.FillRectangle(tint, x, y, w, h);
+                }
+
+                // Inner Fresnel refraction wall
+                Color refract = isRecordingAccent ? Color.FromArgb(145, 52, 211, 153) : theme.RimRefract;
+                using (var fresnelPen = new Pen(refract, 7.5f * scale)) {
+                    fresnelPen.LineJoin = LineJoin.Round;
+                    g.DrawPath(fresnelPen, path);
+                }
+
+                // Upper glossy curved glass meniscus highlight
+                float sheenH = Math.Min(h * 0.48f, 84f * scale);
+                using (var sheen = new LinearGradientBrush(
+                    new PointF(x, y), new PointF(x, y + sheenH),
+                    Color.FromArgb(theme.IsLightBg ? 148 : 66, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255))) {
+                    g.FillRectangle(sheen, x, y, w, sheenH);
+                }
+
+                // Inset second crystal bevel wall
+                float inset = 2.6f * scale;
+                if (w > inset * 4f && h > inset * 4f) {
+                    using (var innerPath = CreateRoundedRect(x + inset, y + inset, w - inset * 2f, h - inset * 2f, Math.Max(2f * scale, r - inset)))
+                    using (var wallGrad = new LinearGradientBrush(new PointF(x, y), new PointF(x + w, y + h), theme.InnerWhite, theme.CausticEdge))
+                    using (var wallPen = new Pen(wallGrad, 1.7f * scale)) {
+                        g.DrawPath(wallPen, innerPath);
+                    }
+                }
+
+                g.Restore(saved);
+
+                // Crisp outer crystal outline + luminous rim
+                Color rimCol = isRecordingAccent
+                    ? Color.FromArgb(220, 16, 185, 129)
+                    : (isHover ? theme.AccentRim : theme.OuterEdge);
+                using (var specPen = new Pen(Color.FromArgb(theme.IsLightBg ? 235 : 175, 255, 255, 255), 1.8f * scale))
+                using (var hairPen = new Pen(rimCol, (isHover ? 1.55f : 1.15f) * scale)) {
+                    g.DrawPath(specPen, path);
+                    g.DrawPath(hairPen, path);
+                }
+            }
+        }
+
+        private static void DrawBottomWheelPill(
+            Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float cx, float pillY, float scale, GlassTheme theme, OverlayUiState ui) {
+
+            bool hasToast = !string.IsNullOrEmpty(st.ToastText);
+            string wheelLabel = "轮盘 " + (st.WheelIndex + 1) + "/" + Math.Max(1, st.WheelCount);
+            string pillText;
+            if (hasToast) {
+                pillText = st.ToastText;
+            } else if (st.RecordingDir != RadialDir.None) {
+                pillText = "录制中  ·  " + wheelLabel;
+            } else if (st.IsEditMode) {
+                pillText = "编辑模式  ·  " + wheelLabel;
+            } else {
+                pillText = wheelLabel;
+            }
+
+            float pillH = 44f * scale;
+            using (var fMain = new Font("Microsoft YaHei UI", 15.5f * scale, FontStyle.Bold, GraphicsUnit.Pixel)) {
+                SizeF pts = g.MeasureString(pillText, fMain);
+                float pillW = Math.Max(156f * scale, Math.Min(336f * scale, pts.Width + 46f * scale));
+                float pillX = cx - pillW / 2f;
+                bool pillClickable = (st.RecordingDir == RadialDir.None);
+                bool pillHover = pillClickable && ui.HoverWheelPill;
+                if (pillClickable) {
+                    ui.WheelPillRect = new RectangleF(pillX, pillY, pillW, pillH);
+                }
+
+                DrawSculptedRoundedRectGlass(
+                    g, frostedBackdrop, canvasW, canvasH,
+                    pillX, pillY, pillW, pillH, pillH / 2f, scale,
+                    theme, pillHover, st.RecordingDir != RadialDir.None);
+
+                using (var bMain = new SolidBrush(theme.TextPrimary)) {
+                    DrawCentered(g, pillText, fMain, bMain, cx, pillY + pillH / 2f);
+                }
+            }
+        }
+
+        private static void DrawCloseCircleButton(
+            Graphics g, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float bx, float by, float scale, GlassTheme theme, OverlayUiState ui) {
+
+            float r = 17f * scale;
+            ui.CloseBtnRect = new RectangleF(bx - r - 3f * scale, by - r - 3f * scale, (r + 3f * scale) * 2f, (r + 3f * scale) * 2f);
+
+            DrawSculptedGlassOrb(
+                g, frostedBackdrop, canvasW, canvasH, bx, by, r, scale, theme,
+                ui.HoverClose, ui.HoverClose,
+                Color.FromArgb(225, 251, 113, 133), Color.FromArgb(238, 225, 29, 72));
+
+            float arm = 5.6f * scale;
+            Color xCol = ui.HoverClose ? Color.White : theme.TextPrimary;
             using (var pen = new Pen(xCol, 2.2f * scale)) {
                 pen.StartCap = LineCap.Round;
                 pen.EndCap = LineCap.Round;
@@ -1319,68 +1614,29 @@ namespace VibeRemote {
         }
 
         private static void DrawResizeCircleHandle(
-            Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
-            float bx, float by, float scale, bool isLightBg, OverlayUiState ui) {
+            Graphics g, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float bx, float by, float scale, GlassTheme theme, OverlayUiState ui) {
 
-            float r = 16.5f * scale;
+            float r = 17f * scale;
             ui.ResizeBtnRect = new RectangleF(bx - r - 4f * scale, by - r - 4f * scale, (r + 4f * scale) * 2f, (r + 4f * scale) * 2f);
 
-            // Soft shadow
-            using (var sh = new SolidBrush(Color.FromArgb(isLightBg ? 28 : 60, 15, 23, 42))) {
-                g.FillEllipse(sh, bx - r - 1f * scale, by - r + 2.5f * scale, (r + 1f * scale) * 2f, (r + 1f * scale) * 2f);
-            }
+            DrawSculptedGlassOrb(
+                g, frostedBackdrop, canvasW, canvasH, bx, by, r, scale, theme,
+                ui.HoverResize, ui.HoverResize,
+                theme.HoverTop, theme.HoverBot);
 
-            using (var path = new GraphicsPath()) {
-                path.AddEllipse(bx - r, by - r, r * 2f, r * 2f);
-                GraphicsState saved = g.Save();
-                g.SetClip(path);
-                if (frostedBackdrop != null) {
-                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
-                }
-                Color fillTop, fillBot;
-                if (ui.HoverResize) {
-                    fillTop = st.IsEditMode ? Color.FromArgb(225, 251, 191, 36) : Color.FromArgb(220, 56, 189, 248);
-                    fillBot = st.IsEditMode ? Color.FromArgb(235, 217, 119, 6) : Color.FromArgb(235, 37, 99, 235);
-                } else if (isLightBg) {
-                    fillTop = Color.FromArgb(195, 255, 255, 255);
-                    fillBot = st.IsEditMode ? Color.FromArgb(170, 254, 240, 199) : Color.FromArgb(165, 226, 238, 252);
-                } else {
-                    fillTop = Color.FromArgb(165, 58, 68, 92);
-                    fillBot = Color.FromArgb(190, 24, 30, 44);
-                }
-                using (var br = new LinearGradientBrush(new PointF(bx - r, by - r), new PointF(bx + r, by + r), fillTop, fillBot)) {
-                    g.FillRectangle(br, bx - r, by - r, r * 2f, r * 2f);
-                }
-                g.Restore(saved);
-
-                Color rimCol = ui.HoverResize
-                    ? Color.FromArgb(245, 255, 255, 255)
-                    : (st.IsEditMode ? Color.FromArgb(220, 245, 158, 11) : (isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(165, 255, 255, 255)));
-                using (var rim = new Pen(rimCol, 1.6f * scale))
-                using (var hair = new Pen(isLightBg ? Color.FromArgb(48, 15, 23, 42) : Color.FromArgb(90, 0, 0, 0), 1.0f * scale)) {
-                    g.DrawEllipse(rim, bx - r + 0.8f * scale, by - r + 0.8f * scale, (r - 0.8f * scale) * 2f, (r - 0.8f * scale) * 2f);
-                    g.DrawEllipse(hair, bx - r, by - r, r * 2f, r * 2f);
-                }
-            }
-
-            // Crisp diagonal double-arrow icon (SW <-> NE) matching SizeNESW cursor
-            float arm = 6.2f * scale;
-            float head = 4.2f * scale;
-            Color icoCol = ui.HoverResize
-                ? Color.White
-                : (isLightBg ? Color.FromArgb(230, 51, 65, 85) : Color.FromArgb(235, 241, 245, 249));
+            float arm = 6.0f * scale;
+            float head = 4.1f * scale;
+            Color icoCol = ui.HoverResize ? Color.White : theme.TextPrimary;
             using (var pen = new Pen(icoCol, 2.0f * scale)) {
                 pen.StartCap = LineCap.Round;
                 pen.EndCap = LineCap.Round;
                 pen.LineJoin = LineJoin.Round;
-                // Main diagonal shaft from bottom-left to top-right
                 float x1 = bx - arm, y1 = by + arm;
                 float x2 = bx + arm, y2 = by - arm;
                 g.DrawLine(pen, x1, y1, x2, y2);
-                // Bottom-left arrowhead
                 g.DrawLine(pen, x1, y1, x1 + head, y1);
                 g.DrawLine(pen, x1, y1, x1, y1 - head);
-                // Top-right arrowhead
                 g.DrawLine(pen, x2, y2, x2 - head, y2);
                 g.DrawLine(pen, x2, y2, x2, y2 + head);
             }
@@ -1388,74 +1644,21 @@ namespace VibeRemote {
 
         private static void DrawMinimizedGuideSquare(
             Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
-            float boxX, float boxY, float scale, bool isLightBg, OverlayUiState ui) {
+            float boxX, float boxY, float scale, GlassTheme theme, OverlayUiState ui) {
 
             float boxSize = 68f * scale;
-            float radius = 16f * scale;
+            float radius = 18f * scale;
             ui.MiniBadgeRect = new RectangleF(boxX, boxY, boxSize, boxSize);
 
-            for (int i = 3; i >= 1; i--) {
-                float exp = i * 2.0f * scale;
-                using (var sp = CreateRoundedRect(boxX - exp, boxY - exp + (2f + i) * scale, boxSize + exp * 2f, boxSize + exp * 2f, radius + exp))
-                using (var sb = new SolidBrush(Color.FromArgb((isLightBg ? 24 : 52) / i, 15, 23, 42))) {
-                    g.FillPath(sb, sp);
-                }
-            }
-
-            using (var boxPath = CreateRoundedRect(boxX, boxY, boxSize, boxSize, radius)) {
-                GraphicsState saved = g.Save();
-                g.SetClip(boxPath);
-
-                if (frostedBackdrop != null) {
-                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
-                }
-
-                Color cTop, cBot;
-                if (st.IsEditMode) {
-                    cTop = isLightBg
-                        ? Color.FromArgb(ui.HoverGuideToggle ? 205 : 168, 255, 251, 235)
-                        : Color.FromArgb(ui.HoverGuideToggle ? 185 : 150, 74, 56, 26);
-                    cBot = isLightBg
-                        ? Color.FromArgb(ui.HoverGuideToggle ? 188 : 148, 254, 240, 199)
-                        : Color.FromArgb(ui.HoverGuideToggle ? 200 : 175, 42, 30, 16);
-                } else {
-                    cTop = isLightBg
-                        ? Color.FromArgb(ui.HoverGuideToggle ? 205 : 162, 255, 255, 255)
-                        : Color.FromArgb(ui.HoverGuideToggle ? 175 : 138, 52, 66, 92);
-                    cBot = isLightBg
-                        ? Color.FromArgb(ui.HoverGuideToggle ? 182 : 132, 214, 234, 255)
-                        : Color.FromArgb(ui.HoverGuideToggle ? 195 : 168, 20, 28, 44);
-                }
-                using (var tint = new LinearGradientBrush(new PointF(boxX, boxY), new PointF(boxX + boxSize, boxY + boxSize), cTop, cBot)) {
-                    g.FillRectangle(tint, boxX, boxY, boxSize, boxSize);
-                }
-
-                using (var sheen = new LinearGradientBrush(
-                    new PointF(boxX, boxY), new PointF(boxX, boxY + boxSize * 0.5f),
-                    Color.FromArgb(isLightBg ? 115 : 50, 255, 255, 255),
-                    Color.FromArgb(0, 255, 255, 255))) {
-                    g.FillRectangle(sheen, boxX, boxY, boxSize, boxSize * 0.5f);
-                }
-                g.Restore(saved);
-
-                Color rimCol = st.IsEditMode
-                    ? Color.FromArgb(ui.HoverGuideToggle ? 255 : 225, 245, 158, 11)
-                    : (ui.HoverGuideToggle ? Color.FromArgb(245, 14, 165, 233) : (isLightBg ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(165, 255, 255, 255)));
-                using (var rimPen = new Pen(rimCol, (ui.HoverGuideToggle ? 2.2f : 1.8f) * scale))
-                using (var hairPen = new Pen(isLightBg ? Color.FromArgb(46, 15, 23, 42) : Color.FromArgb(85, 0, 0, 0), 1.0f * scale)) {
-                    g.DrawPath(rimPen, boxPath);
-                    g.DrawPath(hairPen, boxPath);
-                }
-            }
+            DrawSculptedRoundedRectGlass(
+                g, frostedBackdrop, canvasW, canvasH,
+                boxX, boxY, boxSize, boxSize, radius, scale,
+                theme, ui.HoverGuideToggle, false);
 
             string line1 = st.IsEditMode ? "编辑" : "操作";
             string line2 = st.IsEditMode ? "规则" : "提示";
-            Color txtCol = st.IsEditMode
-                ? (isLightBg ? Color.FromArgb(250, 180, 83, 9) : Color.FromArgb(250, 251, 191, 36))
-                : (isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252));
-
             using (var font = new Font("Microsoft YaHei UI", 16f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var brush = new SolidBrush(txtCol)) {
+            using (var brush = new SolidBrush(theme.TextPrimary)) {
                 DrawCentered(g, line1, font, brush, boxX + boxSize / 2f, boxY + boxSize * 0.35f);
                 DrawCentered(g, line2, font, brush, boxX + boxSize / 2f, boxY + boxSize * 0.67f);
             }
@@ -1463,15 +1666,16 @@ namespace VibeRemote {
 
         private static void DrawSideGuideCard(
             Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
-            float cardX, float wheelCy, float scale, bool isLightBg, OverlayUiState ui) {
+            float cardX, float wheelCy, float scale, GlassTheme theme, OverlayUiState ui) {
 
             string holdStr = string.IsNullOrEmpty(st.LongPressSecText) ? "1.5s" : st.LongPressSecText;
             string title;
             string[,] rows;
             string footNote = "";
             bool showMinimizeBtn = (st.RecordingDir == RadialDir.None);
+            bool isRec = (st.RecordingDir != RadialDir.None);
 
-            if (st.RecordingDir != RadialDir.None) {
+            if (isRec) {
                 title = "正在录制分区操作";
                 rows = new string[,] {
                     { "键盘按键", "录制单键 / 组合键" },
@@ -1485,7 +1689,7 @@ namespace VibeRemote {
                 rows = new string[,] {
                     { "短按方向键", "录制该分区按键" },
                     { "长按方向 " + holdStr, "清除该分区按键" },
-                    { "短按主页键", "循环切换轮盘" },
+                    { "主页 / 点底部", "循环切换轮盘" },
                     { "长按主页 " + holdStr, "退出编辑模式" },
                     { "短按菜单键", "关闭轮盘" },
                     { "长按菜单 " + holdStr, "新增轮盘（需填满）" }
@@ -1495,7 +1699,7 @@ namespace VibeRemote {
                 title = "操作提示";
                 rows = new string[,] {
                     { "方向键 / 点击", "触发绑定（滚轮可连滚）" },
-                    { "短按主页键", "切换下一个轮盘" },
+                    { "主页 / 点底部", "切换下一个轮盘" },
                     { "长按主页 " + holdStr, "进入编辑模式" },
                     { "短按菜单键", "关闭轮盘" },
                     { "拖动中心圆", "移动轮盘位置" },
@@ -1512,79 +1716,26 @@ namespace VibeRemote {
             float footH = string.IsNullOrEmpty(footNote) ? 0f : 26f * scale;
             float cardH = padY * 2f + titleH + rowCount * rowH + footH;
             float cardY = wheelCy - cardH / 2f;
-            float radius = 20f * scale;
+            float radius = 22f * scale;
 
-            for (int i = 3; i >= 1; i--) {
-                float exp = i * 2.5f * scale;
-                using (var sp = CreateRoundedRect(cardX - exp, cardY - exp + (2f + i) * scale, cardW + exp * 2f, cardH + exp * 2f, radius + exp))
-                using (var sb = new SolidBrush(Color.FromArgb((isLightBg ? 22 : 52) / i, 15, 23, 42))) {
-                    g.FillPath(sb, sp);
-                }
-            }
+            DrawSculptedRoundedRectGlass(
+                g, frostedBackdrop, canvasW, canvasH,
+                cardX, cardY, cardW, cardH, radius, scale,
+                theme, false, isRec);
 
-            using (var cardPath = CreateRoundedRect(cardX, cardY, cardW, cardH, radius)) {
-                GraphicsState saved = g.Save();
-                g.SetClip(cardPath);
-
-                if (frostedBackdrop != null) {
-                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
-                }
-
-                Color cTop, cBot;
-                if (st.RecordingDir != RadialDir.None) {
-                    cTop = isLightBg ? Color.FromArgb(158, 236, 253, 245) : Color.FromArgb(148, 22, 62, 52);
-                    cBot = isLightBg ? Color.FromArgb(136, 209, 250, 229) : Color.FromArgb(172, 16, 40, 36);
-                } else if (st.IsEditMode) {
-                    cTop = isLightBg ? Color.FromArgb(160, 255, 251, 235) : Color.FromArgb(148, 62, 48, 24);
-                    cBot = isLightBg ? Color.FromArgb(138, 254, 240, 199) : Color.FromArgb(172, 38, 28, 16);
-                } else {
-                    cTop = isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(132, 42, 52, 72);
-                    cBot = isLightBg ? Color.FromArgb(120, 218, 236, 255) : Color.FromArgb(162, 18, 24, 38);
-                }
-
-                using (var tint = new LinearGradientBrush(new PointF(cardX, cardY), new PointF(cardX + cardW, cardY + cardH), cTop, cBot)) {
-                    g.FillRectangle(tint, cardX, cardY, cardW, cardH);
-                }
-
-                using (var sheen = new LinearGradientBrush(
-                    new PointF(cardX, cardY), new PointF(cardX, cardY + cardH * 0.45f),
-                    Color.FromArgb(isLightBg ? 105 : 45, 255, 255, 255),
-                    Color.FromArgb(0, 255, 255, 255))) {
-                    g.FillRectangle(sheen, cardX, cardY, cardW, cardH * 0.45f);
-                }
-
-                g.Restore(saved);
-
-                Color rimCol = st.RecordingDir != RadialDir.None
-                    ? Color.FromArgb(220, 16, 185, 129)
-                    : (st.IsEditMode ? Color.FromArgb(220, 245, 158, 11) : (isLightBg ? Color.FromArgb(242, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255)));
-                using (var rimPen = new Pen(rimCol, 1.8f * scale))
-                using (var hairPen = new Pen(isLightBg ? Color.FromArgb(44, 15, 23, 42) : Color.FromArgb(85, 0, 0, 0), 1.0f * scale)) {
-                    g.DrawPath(rimPen, cardPath);
-                    g.DrawPath(hairPen, cardPath);
-                }
-            }
-
-            Color titleColor = st.RecordingDir != RadialDir.None
-                ? (isLightBg ? Color.FromArgb(250, 4, 120, 87) : Color.FromArgb(250, 110, 231, 183))
-                : (st.IsEditMode
-                    ? (isLightBg ? Color.FromArgb(250, 180, 83, 9) : Color.FromArgb(250, 251, 191, 36))
-                    : (isLightBg ? Color.FromArgb(250, 2, 132, 199) : Color.FromArgb(250, 56, 189, 248)));
-            Color keyTextCol = isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252);
-            Color descTextCol = isLightBg ? Color.FromArgb(230, 51, 65, 85) : Color.FromArgb(225, 203, 213, 225);
-            Color chipBg = isLightBg ? Color.FromArgb(165, 255, 255, 255) : Color.FromArgb(65, 255, 255, 255);
-            Color chipBorder = isLightBg ? Color.FromArgb(42, 15, 23, 42) : Color.FromArgb(75, 255, 255, 255);
-            Color footCol = isLightBg ? Color.FromArgb(190, 100, 116, 139) : Color.FromArgb(185, 148, 163, 184);
+            Color titleColor = isRec
+                ? (theme.IsLightBg ? Color.FromArgb(250, 4, 120, 87) : Color.FromArgb(250, 110, 231, 183))
+                : theme.TitleCol;
 
             using (var titleFont = new Font("Microsoft YaHei UI", 15f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var chipFont = new Font("Microsoft YaHei UI", 12f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var descFont = new Font("Microsoft YaHei UI", 13f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var footFont = new Font("Microsoft YaHei UI", 11.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var titleBrush = new SolidBrush(titleColor))
-            using (var keyBrush = new SolidBrush(keyTextCol))
-            using (var descBrush = new SolidBrush(descTextCol))
-            using (var footBrush = new SolidBrush(footCol))
-            using (var sepPen = new Pen(isLightBg ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(45, 255, 255, 255), 1.0f * scale))
+            using (var keyBrush = new SolidBrush(theme.TextPrimary))
+            using (var descBrush = new SolidBrush(theme.TextSecondary))
+            using (var footBrush = new SolidBrush(theme.TextSecondary))
+            using (var sepPen = new Pen(theme.SepCol, 1.0f * scale))
             using (var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
 
                 float curY = cardY + padY;
@@ -1598,18 +1749,14 @@ namespace VibeRemote {
                     ui.MinimizeBtnRect = new RectangleF(btnX - 4f * scale, btnY - 4f * scale, btnSz + 8f * scale, btnSz + 8f * scale);
 
                     Color btnBg = ui.HoverGuideToggle
-                        ? (isLightBg ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255))
-                        : (isLightBg ? Color.FromArgb(140, 255, 255, 255) : Color.FromArgb(55, 255, 255, 255));
-                    Color btnBorder = ui.HoverGuideToggle
-                        ? (st.IsEditMode ? Color.FromArgb(210, 217, 119, 6) : Color.FromArgb(210, 2, 132, 199))
-                        : (isLightBg ? Color.FromArgb(46, 15, 23, 42) : Color.FromArgb(85, 255, 255, 255));
-                    Color minusCol = ui.HoverGuideToggle
-                        ? (st.IsEditMode ? Color.FromArgb(250, 180, 83, 9) : Color.FromArgb(250, 2, 132, 199))
-                        : keyTextCol;
+                        ? Color.FromArgb(Math.Min(235, theme.ChipFill.A + 60), 255, 255, 255)
+                        : theme.ChipFill;
+                    Color btnBorder = ui.HoverGuideToggle ? theme.AccentRim : theme.ChipBorder;
+                    Color minusCol = ui.HoverGuideToggle ? theme.TitleCol : theme.TextPrimary;
 
-                    using (var bp = CreateRoundedRect(btnX, btnY, btnSz, btnSz, 7f * scale))
+                    using (var bp = CreateRoundedRect(btnX, btnY, btnSz, btnSz, 8f * scale))
                     using (var bbg = new SolidBrush(btnBg))
-                    using (var bbd = new Pen(btnBorder, 1.1f * scale))
+                    using (var bbd = new Pen(btnBorder, 1.15f * scale))
                     using (var mp = new Pen(minusCol, 2.0f * scale)) {
                         mp.StartCap = LineCap.Round;
                         mp.EndCap = LineCap.Round;
@@ -1629,9 +1776,9 @@ namespace VibeRemote {
                     float chipH = 22f * scale;
                     float chipY = rowMidY - chipH / 2f;
 
-                    using (var cp = CreateRoundedRect(cardX + padX, chipY, chipColW, chipH, 7f * scale))
-                    using (var cbg = new SolidBrush(chipBg))
-                    using (var cbd = new Pen(chipBorder, 1.0f * scale)) {
+                    using (var cp = CreateRoundedRect(cardX + padX, chipY, chipColW, chipH, 8f * scale))
+                    using (var cbg = new SolidBrush(theme.ChipFill))
+                    using (var cbd = new Pen(theme.ChipBorder, 1.0f * scale)) {
                         g.FillPath(cbg, cp);
                         g.DrawPath(cbd, cp);
                     }
@@ -1643,18 +1790,6 @@ namespace VibeRemote {
                 if (!string.IsNullOrEmpty(footNote)) {
                     curY += 4f * scale;
                     g.DrawString("※ " + footNote, footFont, footBrush, new PointF(cardX + padX, curY + 10f * scale), sfLeft);
-                }
-            }
-        }
-
-        private static void DrawSoftCircleShadow(Graphics g, float cx, float cy, float r, float scale, bool isLightBg) {
-            int maxAlpha = isLightBg ? 26 : 55;
-            for (int i = 4; i >= 1; i--) {
-                float expand = i * 3.5f * scale;
-                float yOff = (2f + i * 1.4f) * scale;
-                int a = maxAlpha / i;
-                using (var b = new SolidBrush(Color.FromArgb(a, 15, 23, 42))) {
-                    g.FillEllipse(b, cx - r - expand, cy - r - expand + yOff, (r + expand) * 2f, (r + expand) * 2f);
                 }
             }
         }
@@ -1686,16 +1821,68 @@ namespace VibeRemote {
             }
         }
 
-        private static GraphicsPath CreateRingSector(float cx, float cy, float rInner, float rOuter, float startDeg, float sweepDeg) {
+        // Creates a mathematically C1-smooth filleted-corner annular sector petal with exact parallel channel gaps.
+        private static GraphicsPath CreateRoundedSectorPath(
+            float cx, float cy, float rIn, float rOut, float centerDeg,
+            float halfGap, float crIn, float crOut) {
+
             var p = new GraphicsPath();
-            p.AddArc(cx - rOuter, cy - rOuter, rOuter * 2, rOuter * 2, startDeg, sweepDeg);
-            p.AddArc(cx - rInner, cy - rInner, rInner * 2, rInner * 2, startDeg + sweepDeg, -sweepDeg);
+            float rcOut = rOut - crOut;
+            float rcIn = rIn + crIn;
+            if (rcOut <= halfGap + crOut + 1f || rcIn <= halfGap + crIn + 1f || rOut <= rIn + 4f) {
+                p.AddArc(cx - rOut, cy - rOut, rOut * 2f, rOut * 2f, centerDeg - 40f, 80f);
+                p.AddArc(cx - rIn, cy - rIn, rIn * 2f, rIn * 2f, centerDeg + 40f, -80f);
+                p.CloseFigure();
+                return p;
+            }
+
+            const double Rad2Deg = 180.0 / Math.PI;
+            const double Deg2Rad = Math.PI / 180.0;
+
+            float dOutDeg = (float)(Math.Asin((halfGap + crOut) / rcOut) * Rad2Deg);
+            float dInDeg  = (float)(Math.Asin((halfGap + crIn) / rcIn) * Rad2Deg);
+
+            float startDiv = centerDeg - 45f;
+            float endDiv   = centerDeg + 45f;
+
+            float aOutStart = startDiv + dOutDeg;
+            float aOutEnd   = endDiv   - dOutDeg;
+            float aInEnd    = endDiv   - dInDeg;
+            float aInStart  = startDiv + dInDeg;
+
+            // 1. Outer-start corner fillet
+            float osX = cx + (float)(Math.Cos(aOutStart * Deg2Rad) * rcOut);
+            float osY = cy + (float)(Math.Sin(aOutStart * Deg2Rad) * rcOut);
+            p.AddArc(osX - crOut, osY - crOut, crOut * 2f, crOut * 2f, startDiv - 90f, 90f + dOutDeg);
+
+            // 2. Outer main arc
+            p.AddArc(cx - rOut, cy - rOut, rOut * 2f, rOut * 2f, aOutStart, aOutEnd - aOutStart);
+
+            // 3. Outer-end corner fillet
+            float oeX = cx + (float)(Math.Cos(aOutEnd * Deg2Rad) * rcOut);
+            float oeY = cy + (float)(Math.Sin(aOutEnd * Deg2Rad) * rcOut);
+            p.AddArc(oeX - crOut, oeY - crOut, crOut * 2f, crOut * 2f, aOutEnd, 90f + dOutDeg);
+
+            // 4. Inner-end corner fillet (automatically connected by straight side wall)
+            float ieX = cx + (float)(Math.Cos(aInEnd * Deg2Rad) * rcIn);
+            float ieY = cy + (float)(Math.Sin(aInEnd * Deg2Rad) * rcIn);
+            p.AddArc(ieX - crIn, ieY - crIn, crIn * 2f, crIn * 2f, endDiv + 90f, 90f - dInDeg);
+
+            // 5. Inner main arc (counter-clockwise)
+            p.AddArc(cx - rIn, cy - rIn, rIn * 2f, rIn * 2f, aInEnd, aInStart - aInEnd);
+
+            // 6. Inner-start corner fillet
+            float isX = cx + (float)(Math.Cos(aInStart * Deg2Rad) * rcIn);
+            float isY = cy + (float)(Math.Sin(aInStart * Deg2Rad) * rcIn);
+            p.AddArc(isX - crIn, isY - crIn, crIn * 2f, crIn * 2f, aInStart + 180f, 90f - dInDeg);
+
             p.CloseFigure();
             return p;
         }
 
         private static GraphicsPath CreateRoundedRect(float x, float y, float w, float h, float r) {
-            float d = r * 2f;
+            float rad = Math.Max(0.5f, Math.Min(r, Math.Min(w, h) * 0.5f));
+            float d = rad * 2f;
             var p = new GraphicsPath();
             p.AddArc(x, y, d, d, 180, 90);
             p.AddArc(x + w - d, y, d, d, 270, 90);
