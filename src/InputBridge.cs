@@ -544,6 +544,7 @@ namespace VibeRemote {
         const uint WM_QUIT = 0x0012;
         const uint WM_APP_MOUSE_HOOK_ON = 0x8001;
         const uint WM_APP_MOUSE_HOOK_OFF = 0x8002;
+        const uint WM_APP_MOUSE_CHECK_UNHOOK = 0x8003;
         const uint LLKHF_INJECTED = 0x10;
         const uint LLKHF_LOWER_IL_INJECTED = 0x02;
         const uint LLMHF_INJECTED = 0x01;
@@ -559,6 +560,7 @@ namespace VibeRemote {
         const int WM_MOUSEWHEEL = 0x020A;
         const int WM_XBUTTONDOWN = 0x020B;
         const int WM_XBUTTONUP = 0x020C;
+        const int WM_MOUSEHWHEEL = 0x020E;
 
         private readonly int swallowVk;
         private readonly Func<bool> shouldSwallowVoiceKey;
@@ -587,6 +589,8 @@ namespace VibeRemote {
         // On-demand mouse hook state (hook thread only)
         private int pendingSwallowMouseUpMsg;
         private int pendingSwallowXButton;
+        private DateTime wheelSwallowUntilUtc = DateTime.MinValue;
+        private DateTime wheelSwallowMaxUtc = DateTime.MinValue;
         private bool pendingUnhookAfterMouseUp;
 
         private HookProc kbdProcDelegate;
@@ -672,13 +676,11 @@ namespace VibeRemote {
                         InstallMouseHookOnPumpThread();
                         continue;
                     }
-                    if (msg.message == WM_APP_MOUSE_HOOK_OFF) {
-                        if (pendingSwallowMouseUpMsg == 0) {
-                            UninstallMouseHookOnPumpThread();
-                        } else {
-                            // Keep hook briefly until the recorded button's matching ButtonUp is swallowed
+                    if (msg.message == WM_APP_MOUSE_HOOK_OFF || msg.message == WM_APP_MOUSE_CHECK_UNHOOK) {
+                        if (msg.message == WM_APP_MOUSE_HOOK_OFF) {
                             pendingUnhookAfterMouseUp = true;
                         }
+                        TryFinishMouseUnhookOnPumpThread();
                         continue;
                     }
                     TranslateMessage(ref msg);
@@ -715,6 +717,8 @@ namespace VibeRemote {
             recCapturedInChord = false;
             pendingSwallowMouseUpMsg = 0;
             pendingSwallowXButton = 0;
+            wheelSwallowUntilUtc = DateTime.MinValue;
+            wheelSwallowMaxUtc = DateTime.MinValue;
             pendingUnhookAfterMouseUp = false;
             if (mouseHookHandle == IntPtr.Zero) {
                 mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseProcDelegate, GetModuleHandle(null), 0);
@@ -727,11 +731,36 @@ namespace VibeRemote {
         private void UninstallMouseHookOnPumpThread() {
             pendingSwallowMouseUpMsg = 0;
             pendingSwallowXButton = 0;
+            wheelSwallowUntilUtc = DateTime.MinValue;
+            wheelSwallowMaxUtc = DateTime.MinValue;
             pendingUnhookAfterMouseUp = false;
             if (mouseHookHandle != IntPtr.Zero) {
                 UnhookWindowsHookEx(mouseHookHandle);
                 mouseHookHandle = IntPtr.Zero;
             }
+        }
+
+        private void TryFinishMouseUnhookOnPumpThread() {
+            if (!pendingUnhookAfterMouseUp) return;
+            if (isRecordingSlot != null && isRecordingSlot()) return;
+            if (pendingSwallowMouseUpMsg != 0) return;
+
+            DateTime now = DateTime.UtcNow;
+            if (now < wheelSwallowUntilUtc && now < wheelSwallowMaxUtc) {
+                int remainMs = (int)Math.Ceiling((Math.Min(wheelSwallowUntilUtc.Ticks, wheelSwallowMaxUtc.Ticks) - now.Ticks) / 10000.0);
+                ScheduleMouseUnhookCheck(Math.Max(50, remainMs + 20));
+                return;
+            }
+            UninstallMouseHookOnPumpThread();
+        }
+
+        private void ScheduleMouseUnhookCheck(int delayMs) {
+            uint tid = pumpThreadId;
+            if (tid == 0) return;
+            ThreadPool.QueueUserWorkItem(_ => {
+                Thread.Sleep(delayMs);
+                PostThreadMessage(tid, WM_APP_MOUSE_CHECK_UNHOOK, IntPtr.Zero, IntPtr.Zero);
+            });
         }
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
@@ -745,21 +774,33 @@ namespace VibeRemote {
                 var ms = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
                 bool injected = (ms.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
                 if (!injected) {
+                    DateTime now = DateTime.UtcNow;
+
+                    // Swallow all trailing wheel ticks (e.g. multi-notch flick / smooth scroll inertia)
+                    if ((msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) && now < wheelSwallowUntilUtc && now < wheelSwallowMaxUtc) {
+                        DateTime extended = now.AddMilliseconds(280);
+                        if (extended > wheelSwallowUntilUtc) wheelSwallowUntilUtc = extended;
+                        return (IntPtr)1;
+                    }
+
                     // Swallow trailing ButtonUp of a recorded mouse click, then immediately unhook WH_MOUSE_LL
                     if (pendingSwallowMouseUpMsg != 0 && msg == pendingSwallowMouseUpMsg) {
                         int xbtn = (int)((ms.mouseData >> 16) & 0xFFFF);
                         if (msg != WM_XBUTTONUP || xbtn == pendingSwallowXButton) {
                             pendingSwallowMouseUpMsg = 0;
                             pendingSwallowXButton = 0;
-                            if (pendingUnhookAfterMouseUp || isRecordingSlot == null || !isRecordingSlot()) {
-                                UninstallMouseHookOnPumpThread();
-                            }
+                            TryFinishMouseUnhookOnPumpThread();
                             return (IntPtr)1;
                         }
                     }
 
                     bool recordingNow = (isRecordingSlot != null && isRecordingSlot());
-                    if (recordingNow && !recCapturedInChord) {
+                    if (recordingNow) {
+                        if (recCapturedInChord) {
+                            // Already captured; swallow any extra mouse events until recording flips off
+                            return (IntPtr)1;
+                        }
+
                         MouseAction captured = MouseAction.None;
                         int upMsg = 0;
                         int xbtn = 0;
@@ -789,13 +830,19 @@ namespace VibeRemote {
                                 pendingSwallowXButton = xbtn;
                                 pendingUnhookAfterMouseUp = true;
                             } else {
-                                // Wheel has no ButtonUp; unhook immediately
-                                UninstallMouseHookOnPumpThread();
+                                // Wheel flicks often emit multiple ticks / inertia; keep swallowing them for 450ms
+                                wheelSwallowUntilUtc = now.AddMilliseconds(450);
+                                wheelSwallowMaxUtc = now.AddMilliseconds(1200);
+                                pendingUnhookAfterMouseUp = true;
+                                ScheduleMouseUnhookCheck(470);
                             }
 
                             if (onRecordCaptured != null) onRecordCaptured(actionStr);
                             return (IntPtr)1;
                         }
+
+                        // Swallow any other non-move mouse message while recording (e.g. horizontal wheel / button up)
+                        return (IntPtr)1;
                     }
                 }
             }
