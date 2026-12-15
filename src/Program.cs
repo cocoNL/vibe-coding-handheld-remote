@@ -157,11 +157,15 @@ namespace VibeRemote {
             workerThread.Start();
 
             // 4. Start system tray icon + radial wheel controller
-            trayIcon = new TrayIconHost(baseDir, () => {
-                SignalManualExit();
-                CleanupAndRestore();
-                Environment.Exit(0);
-            });
+            trayIcon = new TrayIconHost(
+                baseDir,
+                () => {
+                    SignalManualExit();
+                    CleanupAndRestore();
+                    Environment.Exit(0);
+                },
+                () => workQueue.Add(new WorkItem { Kind = WorkKind.RadialKeyEvent, RKey = RadialKey.Escape, IsDown = true })
+            );
             trayIcon.Start();
 
             radialController = new RadialController(
