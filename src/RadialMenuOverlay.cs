@@ -1327,7 +1327,9 @@ namespace VibeRemote {
 
             // Smooth 1.5s hold progress arc wrapping center crystal orb
             if (st.HoldProgress > 0.001f && st.HoldKind != HoldActionKind.None) {
-                Color progCol = Color.FromArgb(245, 245, 148, 32);
+                Color progCol = st.IsEditMode
+                    ? Color.FromArgb(245, 245, 148, 32)
+                    : (theme.IsLightBg ? Color.FromArgb(245, 24, 96, 178) : Color.FromArgb(245, 56, 152, 248));
                 if (st.HoldKind == HoldActionKind.ClearSlot) progCol = Color.FromArgb(245, 239, 68, 68);
                 else if (st.HoldKind == HoldActionKind.AddWheel) progCol = Color.FromArgb(245, 16, 185, 129);
 
