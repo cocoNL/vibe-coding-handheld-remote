@@ -164,7 +164,13 @@ namespace VibeRemote {
             });
             trayIcon.Start();
 
-            radialController = new RadialController(config, loadedConfigPath, trayIcon, combo => InputBridge.SendComboTap(combo));
+            radialController = new RadialController(
+                config,
+                loadedConfigPath,
+                trayIcon,
+                actionStr => InputBridge.SendActionTap(actionStr),
+                isRecording => { if (kbdHook != null) kbdHook.SetMouseRecordingActive(isRecording); }
+            );
 
             // 5. Start keyboard hook (swallow voice key stray HID key + radial menu + keymap)
             Func<bool> swallowPredicate = null;

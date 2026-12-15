@@ -17,7 +17,8 @@ namespace VibeRemote {
         private readonly AppConfig config;
         private readonly string configPath;
         private readonly TrayIconHost trayIcon;
-        private readonly Action<ushort[]> sendComboCallback;
+        private readonly Action<string> executeActionCallback;
+        private readonly Action<bool> recordingStateChangedCallback;
 
         private readonly object stateLock = new object();
         private readonly List<RadialWheelConfig> wheels = new List<RadialWheelConfig>();
@@ -41,17 +42,28 @@ namespace VibeRemote {
         private float activeHoldProgress;
         private Timer holdTimer;
 
+        // Smooth continuous scroll repeat while holding a direction bound to WHEEL_UP / WHEEL_DOWN
+        private Timer scrollRepeatTimer;
+        private RadialKey activeScrollKey;
+        private string activeScrollAction;
+
         private int highlightSeq;
         private int toastSeq;
 
         public bool IsOpen { get { return isOpen; } }
         public bool IsRecordingSlot { get { return isOpen && isEditMode && recordingDir != RadialDir.None; } }
 
-        public RadialController(AppConfig appConfig, string cfgPath, TrayIconHost tray, Action<ushort[]> comboSender) {
+        public RadialController(
+            AppConfig appConfig,
+            string cfgPath,
+            TrayIconHost tray,
+            Action<string> actionExecutor,
+            Action<bool> recordingStateChanged) {
             config = appConfig;
             configPath = cfgPath;
             trayIcon = tray;
-            sendComboCallback = comboSender;
+            executeActionCallback = actionExecutor;
+            recordingStateChangedCallback = recordingStateChanged;
 
             if (config.radialMenu != null && config.radialMenu.wheels != null) {
                 for (int i = 0; i < config.radialMenu.wheels.Length; i++) {
@@ -70,26 +82,47 @@ namespace VibeRemote {
             }
 
             holdTimer = new Timer(OnHoldTimerTick, null, Timeout.Infinite, Timeout.Infinite);
+            scrollRepeatTimer = new Timer(OnScrollRepeatTick, null, Timeout.Infinite, Timeout.Infinite);
         }
 
         public void Dispose() {
             try { if (holdTimer != null) holdTimer.Dispose(); } catch { }
+            try { if (scrollRepeatTimer != null) scrollRepeatTimer.Dispose(); } catch { }
+        }
+
+        private void SetRecordingDirLocked(RadialDir newDir) {
+            bool wasRec = (recordingDir != RadialDir.None);
+            bool nowRec = (newDir != RadialDir.None);
+            recordingDir = newDir;
+            if (wasRec != nowRec && recordingStateChangedCallback != null) {
+                recordingStateChangedCallback(nowRec);
+            }
+        }
+
+        private void StopScrollRepeatLocked() {
+            activeScrollKey = 0;
+            activeScrollAction = null;
+            if (scrollRepeatTimer != null) scrollRepeatTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+
+        private void OnScrollRepeatTick(object state) {
+            string actionToRun = null;
+            lock (stateLock) {
+                if (!isOpen || isEditMode || string.IsNullOrEmpty(activeScrollAction)) {
+                    StopScrollRepeatLocked();
+                    return;
+                }
+                actionToRun = activeScrollAction;
+            }
+            if (!string.IsNullOrEmpty(actionToRun) && executeActionCallback != null) {
+                executeActionCallback(actionToRun);
+            }
         }
 
         public void Close() {
             lock (stateLock) {
                 if (!isOpen) return;
-                CancelHoldLocked();
-                CleanupEmptyNewWheelOnLeaveLocked(false);
-                isOpen = false;
-                isEditMode = false;
-                recordingDir = RadialDir.None;
-                recordingPreview = "";
-                highlightDir = RadialDir.None;
-                toastText = "";
-                currentWheelIndex = 0;
-                if (trayIcon != null) trayIcon.HideRadialWheel();
-                Console.WriteLine("[WHEEL] Closed");
+                CloseLocked();
             }
         }
 
@@ -123,7 +156,8 @@ namespace VibeRemote {
                         if (wheels.Count == 0) wheels.Add(new RadialWheelConfig());
                         currentWheelIndex = 0;
                         isEditMode = false;
-                        recordingDir = RadialDir.None;
+                        SetRecordingDirLocked(RadialDir.None);
+                        StopScrollRepeatLocked();
                         recordingPreview = "";
                         highlightDir = RadialDir.None;
                         toastText = "";
@@ -177,7 +211,7 @@ namespace VibeRemote {
         }
 
         private void HandleArrowKey(RadialKey key, RadialDir dir, bool isDown) {
-            ushort[] comboToSend = null;
+            string actionToSend = null;
             bool closeAfter = false;
             int flashMs = (config.radialMenu != null && config.radialMenu.flashMs > 0) ? config.radialMenu.flashMs : 150;
 
@@ -185,23 +219,38 @@ namespace VibeRemote {
                 if (!isOpen) return;
 
                 if (!isEditMode) {
-                    if (!isDown) return;
+                    if (!isDown) {
+                        if (activeScrollKey == key) {
+                            StopScrollRepeatLocked();
+                            highlightDir = RadialDir.None;
+                            RenderLocked(false);
+                        }
+                        return;
+                    }
+                    StopScrollRepeatLocked();
                     RadialWheelConfig wheel = wheels[currentWheelIndex];
                     RadialSlotConfig slot = wheel.GetSlot((int)dir);
                     int seq = Interlocked.Increment(ref highlightSeq);
                     highlightDir = dir;
                     RenderLocked(false);
 
+                    bool isScroll = false;
                     if (slot != null && !string.IsNullOrEmpty(slot.hotkey)) {
                         Console.WriteLine("[WHEEL] Triggered Wheel " + (currentWheelIndex + 1) + "/" + wheels.Count +
                                           " " + dir + " -> " + slot.hotkey);
-                        comboToSend = InputBridge.ParseCombo(slot.hotkey);
+                        actionToSend = slot.hotkey;
                         closeAfter = (config.radialMenu != null && config.radialMenu.closeAfterSelect);
+                        isScroll = (!closeAfter && InputBridge.IsScrollAction(slot.hotkey));
                     } else {
                         Console.WriteLine("[WHEEL] Wheel " + (currentWheelIndex + 1) + "/" + wheels.Count + " " + dir + " is empty");
                     }
 
-                    if (!closeAfter) {
+                    if (isScroll) {
+                        // Keep glowing and smoothly repeat scroll while direction key is held
+                        activeScrollKey = key;
+                        activeScrollAction = slot.hotkey;
+                        scrollRepeatTimer.Change(240, 85);
+                    } else if (!closeAfter) {
                         ScheduleClearHighlight(seq, currentWheelIndex, flashMs);
                     }
                 } else {
@@ -213,11 +262,11 @@ namespace VibeRemote {
                             bool treatAsShort = ShouldTriggerShortPressOnReleaseLocked();
                             CancelHoldLocked();
                             if (treatAsShort) {
-                                // Short press -> enter keyboard recording for this sector
-                                recordingDir = dir;
+                                // Short press -> enter keyboard/mouse recording for this sector
                                 recordingPreview = "";
                                 highlightDir = RadialDir.None;
                                 toastText = "";
+                                SetRecordingDirLocked(dir);
                                 Console.WriteLine("[WHEEL] Recording Wheel " + (currentWheelIndex + 1) + "/" + wheels.Count + " " + dir);
                                 RenderLocked(false);
                             } else {
@@ -228,13 +277,13 @@ namespace VibeRemote {
                 }
             }
 
-            if (comboToSend != null && comboToSend.Length > 0 && sendComboCallback != null) {
+            if (!string.IsNullOrEmpty(actionToSend) && executeActionCallback != null) {
                 if (closeAfter) {
                     Thread.Sleep(flashMs);
                     Close();
                     Thread.Sleep(20);
                 }
-                sendComboCallback(comboToSend);
+                executeActionCallback(actionToSend);
             }
         }
 
@@ -253,7 +302,7 @@ namespace VibeRemote {
                 RadialWheelConfig wheel = wheels[currentWheelIndex];
                 wheel.GetSlot((int)dir).hotkey = combo ?? "";
 
-                recordingDir = RadialDir.None;
+                SetRecordingDirLocked(RadialDir.None);
                 recordingPreview = "";
                 highlightDir = dir;
 
@@ -272,7 +321,7 @@ namespace VibeRemote {
             lock (stateLock) {
                 if (!IsRecordingSlot) return;
                 Console.WriteLine("[WHEEL] Cancelled recording for " + recordingDir);
-                recordingDir = RadialDir.None;
+                SetRecordingDirLocked(RadialDir.None);
                 recordingPreview = "";
                 SetToastLocked("已取消编辑该分区", 1000);
                 RenderLocked(false);
@@ -358,8 +407,9 @@ namespace VibeRemote {
 
                 if (kind == HoldActionKind.ToggleEdit) {
                     if (!isEditMode) {
+                        StopScrollRepeatLocked();
                         isEditMode = true;
-                        recordingDir = RadialDir.None;
+                        SetRecordingDirLocked(RadialDir.None);
                         recordingPreview = "";
                         Console.WriteLine("[WHEEL] Entered Edit Mode");
                         SetToastLocked("已进入编辑模式", 1400);
@@ -367,10 +417,10 @@ namespace VibeRemote {
                         // Exiting Edit Mode counts as "leaving" the new wheel if still empty
                         bool deletedEmpty = CleanupEmptyNewWheelOnLeaveLocked(false);
                         isEditMode = false;
-                        recordingDir = RadialDir.None;
+                        SetRecordingDirLocked(RadialDir.None);
                         recordingPreview = "";
-                        Console.WriteLine("[WHEEL] Exited Edit Mode" + (deletedEmpty ? " (removed empty new wheel)" : ""));
-                        SetToastLocked(deletedEmpty ? "已退出编辑（空轮盘未保留）" : "已退出编辑模式", 1500);
+                        Console.WriteLine("[WHEEL] Exited Edit Mode" + (deletedEmpty ? " (removed empty wheel)" : ""));
+                        SetToastLocked(deletedEmpty ? "已退出编辑（空轮盘已移除）" : "已退出编辑模式", 1500);
                     }
                     RenderLocked(false);
                 } else if (kind == HoldActionKind.ClearSlot) {
@@ -453,10 +503,11 @@ namespace VibeRemote {
 
         private void CloseLocked() {
             CancelHoldLocked();
+            StopScrollRepeatLocked();
             CleanupEmptyNewWheelOnLeaveLocked(false);
             isOpen = false;
             isEditMode = false;
-            recordingDir = RadialDir.None;
+            SetRecordingDirLocked(RadialDir.None);
             recordingPreview = "";
             highlightDir = RadialDir.None;
             toastText = "";

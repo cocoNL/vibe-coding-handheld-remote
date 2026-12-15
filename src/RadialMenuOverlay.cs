@@ -546,8 +546,8 @@ namespace VibeRemote {
                         if (isClearingThis) {
                             mainText = "清除中...";
                         } else if (isRecordingThis) {
-                            mainText = string.IsNullOrEmpty(st.RecordingPreview) ? "请按键盘" : st.RecordingPreview;
-                            subHint = "按方向键取消";
+                            mainText = string.IsNullOrEmpty(st.RecordingPreview) ? "按键盘/鼠标" : st.RecordingPreview;
+                            subHint = "方向键取消";
                         } else if (hasAction) {
                             mainText = InputBridge.FormatComboForDisplay(slot.hotkey);
                         } else {
@@ -576,10 +576,10 @@ namespace VibeRemote {
                             badgeBorder = hasAction ? Color.FromArgb(95, 255, 255, 255) : Color.FromArgb(40, 255, 255, 255);
                         }
 
-                        // Auto-fit font size so even long 3-modifier combos sit cleanly inside Left/Right sectors
+                        // Auto-fit font size so even long combos or Chinese mouse labels fit cleanly
                         float maxPillW = (dir == 0 || dir == 2) ? 148f * scale : 104f * scale;
                         float keyPx = 20f;
-                        bool hasChinese = isRecordingThis || isClearingThis || (!hasAction && st.IsEditMode);
+                        bool hasChinese = ContainsNonAscii(mainText);
                         string fontFamily = hasChinese ? "Microsoft YaHei UI" : "Segoe UI";
 
                         float tx = centers[dir].X;
@@ -696,13 +696,14 @@ namespace VibeRemote {
             string footNote = "";
 
             if (st.RecordingDir != RadialDir.None) {
-                title = "正在录制分区按键";
+                title = "正在录制分区操作";
                 rows = new string[,] {
                     { "键盘按键", "录制单键 / 组合键" },
+                    { "鼠标操作", "左/右/中键/滚轮/侧键" },
                     { "任一方向键", "取消该分区编辑" },
                     { "菜单键", "关闭轮盘" }
                 };
-                footNote = "录制完成后自动保存并留在编辑模式";
+                footNote = "也支持 Ctrl+滚轮 等键鼠组合";
             } else if (st.IsEditMode) {
                 title = "编辑模式规则";
                 rows = new string[,] {
@@ -898,6 +899,14 @@ namespace VibeRemote {
             p.AddArc(x, y + h - d, d, d, 90, 90);
             p.CloseFigure();
             return p;
+        }
+
+        private static bool ContainsNonAscii(string s) {
+            if (string.IsNullOrEmpty(s)) return false;
+            for (int i = 0; i < s.Length; i++) {
+                if (s[i] > 127) return true;
+            }
+            return false;
         }
 
         private static void DrawCentered(Graphics g, string text, Font font, Brush brush, float cx, float cy) {

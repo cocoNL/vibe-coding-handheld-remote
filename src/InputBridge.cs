@@ -15,6 +15,17 @@ namespace VibeRemote {
         Escape = 64
     }
 
+    public enum MouseAction {
+        None = 0,
+        LeftClick = 1,
+        RightClick = 2,
+        MiddleClick = 3,
+        WheelUp = 4,
+        WheelDown = 5,
+        X1Click = 6,
+        X2Click = 7
+    }
+
     public static class InputBridge {
         [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
@@ -25,9 +36,22 @@ namespace VibeRemote {
         [DllImport("user32.dll", SetLastError = true)]
         static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+        const uint INPUT_MOUSE = 0;
         const uint INPUT_KEYBOARD = 1;
         const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
         const uint KEYEVENTF_KEYUP = 0x0002;
+
+        const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        const uint MOUSEEVENTF_LEFTUP = 0x0004;
+        const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+        const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+        const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+        const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+        const uint MOUSEEVENTF_XDOWN = 0x0080;
+        const uint MOUSEEVENTF_XUP = 0x0100;
+        const uint MOUSEEVENTF_WHEEL = 0x0800;
+        const uint XBUTTON1 = 0x0001;
+        const uint XBUTTON2 = 0x0002;
 
         [StructLayout(LayoutKind.Sequential)]
         struct INPUT {
@@ -86,6 +110,40 @@ namespace VibeRemote {
                    vk == 0x5B || vk == 0x5C;                 // Win
         }
 
+        public static string MouseActionToConfigToken(MouseAction action) {
+            switch (action) {
+                case MouseAction.LeftClick: return "MOUSE_LEFT";
+                case MouseAction.RightClick: return "MOUSE_RIGHT";
+                case MouseAction.MiddleClick: return "MOUSE_MIDDLE";
+                case MouseAction.WheelUp: return "WHEEL_UP";
+                case MouseAction.WheelDown: return "WHEEL_DOWN";
+                case MouseAction.X1Click: return "MOUSE_X1";
+                case MouseAction.X2Click: return "MOUSE_X2";
+                default: return "";
+            }
+        }
+
+        public static MouseAction ParseMouseToken(string token) {
+            if (string.IsNullOrEmpty(token)) return MouseAction.None;
+            string k = token.Trim().ToUpperInvariant();
+            if (k == "MOUSE_LEFT" || k == "LMB") return MouseAction.LeftClick;
+            if (k == "MOUSE_RIGHT" || k == "RMB") return MouseAction.RightClick;
+            if (k == "MOUSE_MIDDLE" || k == "MMB") return MouseAction.MiddleClick;
+            if (k == "WHEEL_UP") return MouseAction.WheelUp;
+            if (k == "WHEEL_DOWN") return MouseAction.WheelDown;
+            if (k == "MOUSE_X1" || k == "XBUTTON1") return MouseAction.X1Click;
+            if (k == "MOUSE_X2" || k == "XBUTTON2") return MouseAction.X2Click;
+            return MouseAction.None;
+        }
+
+        public static bool IsScrollAction(string combo) {
+            if (string.IsNullOrEmpty(combo)) return false;
+            ushort[] vks;
+            MouseAction ma;
+            ParseAction(combo, out vks, out ma);
+            return ma == MouseAction.WheelUp || ma == MouseAction.WheelDown;
+        }
+
         public static string VkToConfigToken(ushort vk) {
             switch (vk) {
                 case 0xA2: case 0x11: return "LCTRL";
@@ -141,6 +199,13 @@ namespace VibeRemote {
         public static string FormatTokenForDisplay(string token) {
             if (string.IsNullOrEmpty(token)) return "";
             string k = token.Trim().ToUpperInvariant();
+            if (k == "MOUSE_LEFT" || k == "LMB") return "鼠标左键";
+            if (k == "MOUSE_RIGHT" || k == "RMB") return "鼠标右键";
+            if (k == "MOUSE_MIDDLE" || k == "MMB") return "鼠标中键";
+            if (k == "WHEEL_UP") return "滚轮上";
+            if (k == "WHEEL_DOWN") return "滚轮下";
+            if (k == "MOUSE_X1" || k == "XBUTTON1") return "侧键 1";
+            if (k == "MOUSE_X2" || k == "XBUTTON2") return "侧键 2";
             if (k == "LCTRL" || k == "RCTRL" || k == "CTRL") return "Ctrl";
             if (k == "LSHIFT" || k == "RSHIFT" || k == "SHIFT") return "Shift";
             if (k == "LALT" || k == "RALT" || k == "ALT") return "Alt";
@@ -193,7 +258,6 @@ namespace VibeRemote {
 
         public static string BuildComboFromModifiersAndKey(ICollection<ushort> modifiers, ushort mainVk) {
             var tokens = new List<string>();
-            // Canonical modifier order: Ctrl -> Shift -> Alt -> Win
             AddIfPresent(tokens, modifiers, 0xA2, 0xA3);
             AddIfPresent(tokens, modifiers, 0xA0, 0xA1);
             AddIfPresent(tokens, modifiers, 0xA4, 0xA5);
@@ -205,21 +269,49 @@ namespace VibeRemote {
             return string.Join("+", tokens.ToArray());
         }
 
+        public static string BuildComboFromModifiersAndMouse(ICollection<ushort> modifiers, MouseAction mouseAction) {
+            var tokens = new List<string>();
+            AddIfPresent(tokens, modifiers, 0xA2, 0xA3);
+            AddIfPresent(tokens, modifiers, 0xA0, 0xA1);
+            AddIfPresent(tokens, modifiers, 0xA4, 0xA5);
+            AddIfPresent(tokens, modifiers, 0x5B, 0x5C);
+            string mTok = MouseActionToConfigToken(mouseAction);
+            if (!string.IsNullOrEmpty(mTok)) tokens.Add(mTok);
+            return string.Join("+", tokens.ToArray());
+        }
+
         private static void AddIfPresent(List<string> tokens, ICollection<ushort> mods, ushort leftVk, ushort rightVk) {
             if (mods == null) return;
             if (mods.Contains(leftVk)) tokens.Add(VkToConfigToken(leftVk));
             else if (mods.Contains(rightVk)) tokens.Add(VkToConfigToken(rightVk));
         }
 
-        public static ushort[] ParseCombo(string combo) {
-            if (string.IsNullOrEmpty(combo)) return new ushort[0];
+        public static void ParseAction(string combo, out ushort[] keyVks, out MouseAction mouseAction) {
+            mouseAction = MouseAction.None;
+            if (string.IsNullOrEmpty(combo)) {
+                keyVks = new ushort[0];
+                return;
+            }
             string[] parts = combo.Split(new char[] { '+' }, StringSplitOptions.RemoveEmptyEntries);
             var list = new List<ushort>();
             for (int i = 0; i < parts.Length; i++) {
-                ushort vk = ParseSingleKey(parts[i].Trim());
-                if (vk != 0) list.Add(vk);
+                string part = parts[i].Trim();
+                MouseAction ma = ParseMouseToken(part);
+                if (ma != MouseAction.None) {
+                    mouseAction = ma;
+                } else {
+                    ushort vk = ParseSingleKey(part);
+                    if (vk != 0) list.Add(vk);
+                }
             }
-            return list.ToArray();
+            keyVks = list.ToArray();
+        }
+
+        public static ushort[] ParseCombo(string combo) {
+            ushort[] vks;
+            MouseAction ma;
+            ParseAction(combo, out vks, out ma);
+            return vks;
         }
 
         static ushort ParseSingleKey(string token) {
@@ -303,7 +395,64 @@ namespace VibeRemote {
             input.U.ki.dwExtraInfo = UIntPtr.Zero;
             uint sent = SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT)));
             if (sent == 0) {
-                Console.WriteLine("[INPUT] SendInput failed err=" + Marshal.GetLastWin32Error());
+                Console.WriteLine("[INPUT] SendInput(kbd) failed err=" + Marshal.GetLastWin32Error());
+            }
+        }
+
+        static void SendMouseEvent(uint dwFlags, uint mouseData) {
+            var input = new INPUT();
+            input.type = INPUT_MOUSE;
+            input.U.mi.dwFlags = dwFlags;
+            input.U.mi.mouseData = mouseData;
+            input.U.mi.dwExtraInfo = UIntPtr.Zero;
+            uint sent = SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT)));
+            if (sent == 0) {
+                Console.WriteLine("[INPUT] SendInput(mouse) failed err=" + Marshal.GetLastWin32Error());
+            }
+        }
+
+        public static void SendMouseAction(MouseAction action) {
+            if (action == MouseAction.LeftClick) {
+                SendMouseEvent(MOUSEEVENTF_LEFTDOWN, 0);
+                Thread.Sleep(20);
+                SendMouseEvent(MOUSEEVENTF_LEFTUP, 0);
+            } else if (action == MouseAction.RightClick) {
+                SendMouseEvent(MOUSEEVENTF_RIGHTDOWN, 0);
+                Thread.Sleep(20);
+                SendMouseEvent(MOUSEEVENTF_RIGHTUP, 0);
+            } else if (action == MouseAction.MiddleClick) {
+                SendMouseEvent(MOUSEEVENTF_MIDDLEDOWN, 0);
+                Thread.Sleep(20);
+                SendMouseEvent(MOUSEEVENTF_MIDDLEUP, 0);
+            } else if (action == MouseAction.WheelUp) {
+                SendMouseEvent(MOUSEEVENTF_WHEEL, 120u);
+            } else if (action == MouseAction.WheelDown) {
+                SendMouseEvent(MOUSEEVENTF_WHEEL, unchecked((uint)(-120)));
+            } else if (action == MouseAction.X1Click) {
+                SendMouseEvent(MOUSEEVENTF_XDOWN, XBUTTON1);
+                Thread.Sleep(20);
+                SendMouseEvent(MOUSEEVENTF_XUP, XBUTTON1);
+            } else if (action == MouseAction.X2Click) {
+                SendMouseEvent(MOUSEEVENTF_XDOWN, XBUTTON2);
+                Thread.Sleep(20);
+                SendMouseEvent(MOUSEEVENTF_XUP, XBUTTON2);
+            }
+        }
+
+        // Executes any bound action string: keyboard key/combo, mouse action, or modifier+mouse combo (e.g. LCTRL+WHEEL_UP).
+        public static void SendActionTap(string actionString) {
+            ushort[] vks;
+            MouseAction ma;
+            ParseAction(actionString, out vks, out ma);
+            if (ma == MouseAction.None) {
+                if (vks.Length > 0) SendComboTap(vks);
+                return;
+            }
+            if (vks.Length > 0) SendComboDown(vks);
+            SendMouseAction(ma);
+            if (vks.Length > 0) {
+                Thread.Sleep(15);
+                SendComboUp(vks);
             }
         }
 
@@ -335,11 +484,8 @@ namespace VibeRemote {
         }
     }
 
-    // Low-level keyboard hook handling:
-    //  1) Slot hotkey recording (single keys + modifier combos, arrow cancels)
-    //  2) Radial wheel Menu/Home/Arrow/Esc key routing with de-repeated down/up transitions
-    //  3) Custom keymap bindings (e.g. Power -> Backspace)
-    //  4) Foreground-scoped voice F5 suppression
+    // Low-level keyboard hook + strictly on-demand low-level mouse hook (installed ONLY while
+    // recording a radial slot, immediately unhooked afterward for zero normal-use mouse overhead).
     public class RemoteKeyboardHook {
         delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -374,6 +520,15 @@ namespace VibeRemote {
             public IntPtr dwExtraInfo;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct MSLLHOOKSTRUCT {
+            public int ptX, ptY;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
         class CompiledBinding {
             public int Vk;
             public int ScanCode;
@@ -381,13 +536,29 @@ namespace VibeRemote {
         }
 
         const int WH_KEYBOARD_LL = 13;
+        const int WH_MOUSE_LL = 14;
         const int WM_KEYDOWN = 0x0100;
         const int WM_KEYUP = 0x0101;
         const int WM_SYSKEYDOWN = 0x0104;
         const int WM_SYSKEYUP = 0x0105;
         const uint WM_QUIT = 0x0012;
+        const uint WM_APP_MOUSE_HOOK_ON = 0x8001;
+        const uint WM_APP_MOUSE_HOOK_OFF = 0x8002;
         const uint LLKHF_INJECTED = 0x10;
         const uint LLKHF_LOWER_IL_INJECTED = 0x02;
+        const uint LLMHF_INJECTED = 0x01;
+        const uint LLMHF_LOWER_IL_INJECTED = 0x02;
+
+        const int WM_MOUSEMOVE = 0x0200;
+        const int WM_LBUTTONDOWN = 0x0201;
+        const int WM_LBUTTONUP = 0x0202;
+        const int WM_RBUTTONDOWN = 0x0204;
+        const int WM_RBUTTONUP = 0x0205;
+        const int WM_MBUTTONDOWN = 0x0207;
+        const int WM_MBUTTONUP = 0x0208;
+        const int WM_MOUSEWHEEL = 0x020A;
+        const int WM_XBUTTONDOWN = 0x020B;
+        const int WM_XBUTTONUP = 0x020C;
 
         private readonly int swallowVk;
         private readonly Func<bool> shouldSwallowVoiceKey;
@@ -405,7 +576,7 @@ namespace VibeRemote {
         private readonly List<CompiledBinding> keyBindings = new List<CompiledBinding>();
         private readonly Action<ushort[], bool> onMappedKey;
 
-        // Hook-thread-only state (no locking needed inside HookCallback)
+        // Hook-thread-only state (no locking needed inside HookCallback / MouseHookCallback)
         private int heldRadialMask;
         private bool wasRecordingNow;
         private readonly HashSet<ushort> recHeldMods = new HashSet<ushort>();
@@ -413,8 +584,15 @@ namespace VibeRemote {
         private ushort recLastStandaloneMod;
         private bool recCapturedInChord;
 
-        private HookProc procDelegate;
-        private volatile IntPtr hookHandle = IntPtr.Zero;
+        // On-demand mouse hook state (hook thread only)
+        private int pendingSwallowMouseUpMsg;
+        private int pendingSwallowXButton;
+        private bool pendingUnhookAfterMouseUp;
+
+        private HookProc kbdProcDelegate;
+        private HookProc mouseProcDelegate;
+        private volatile IntPtr kbdHookHandle = IntPtr.Zero;
+        private volatile IntPtr mouseHookHandle = IntPtr.Zero;
         private uint pumpThreadId;
         private Thread pumpThread;
 
@@ -466,13 +644,21 @@ namespace VibeRemote {
             }
         }
 
+        // Called when entering/exiting slot recording mode so WH_MOUSE_LL runs ONLY during recording.
+        public void SetMouseRecordingActive(bool active) {
+            if (pumpThreadId != 0) {
+                PostThreadMessage(pumpThreadId, active ? WM_APP_MOUSE_HOOK_ON : WM_APP_MOUSE_HOOK_OFF, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
+
         public void Start() {
-            procDelegate = HookCallback;
+            kbdProcDelegate = HookCallback;
+            mouseProcDelegate = MouseHookCallback;
             pumpThread = new Thread(() => {
                 pumpThreadId = GetCurrentThreadId();
-                hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, procDelegate, GetModuleHandle(null), 0);
-                if (hookHandle == IntPtr.Zero) {
-                    Console.WriteLine("[HOOK] SetWindowsHookEx failed err=" + Marshal.GetLastWin32Error());
+                kbdHookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, kbdProcDelegate, GetModuleHandle(null), 0);
+                if (kbdHookHandle == IntPtr.Zero) {
+                    Console.WriteLine("[HOOK] SetWindowsHookEx(kbd) failed err=" + Marshal.GetLastWin32Error());
                     return;
                 }
                 Console.WriteLine("[HOOK] Keyboard hook active (swallow VK=" + swallowVk +
@@ -482,12 +668,26 @@ namespace VibeRemote {
                                   (keyBindings.Count > 0 ? ", keymap bindings=" + keyBindings.Count : "") + ")");
                 MSG msg;
                 while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
+                    if (msg.message == WM_APP_MOUSE_HOOK_ON) {
+                        InstallMouseHookOnPumpThread();
+                        continue;
+                    }
+                    if (msg.message == WM_APP_MOUSE_HOOK_OFF) {
+                        if (pendingSwallowMouseUpMsg == 0) {
+                            UninstallMouseHookOnPumpThread();
+                        } else {
+                            // Keep hook briefly until the recorded button's matching ButtonUp is swallowed
+                            pendingUnhookAfterMouseUp = true;
+                        }
+                        continue;
+                    }
                     TranslateMessage(ref msg);
                     DispatchMessage(ref msg);
                 }
-                if (hookHandle != IntPtr.Zero) {
-                    UnhookWindowsHookEx(hookHandle);
-                    hookHandle = IntPtr.Zero;
+                UninstallMouseHookOnPumpThread();
+                if (kbdHookHandle != IntPtr.Zero) {
+                    UnhookWindowsHookEx(kbdHookHandle);
+                    kbdHookHandle = IntPtr.Zero;
                 }
             });
             pumpThread.IsBackground = true;
@@ -496,13 +696,110 @@ namespace VibeRemote {
         }
 
         public void Stop() {
-            if (hookHandle != IntPtr.Zero) {
-                UnhookWindowsHookEx(hookHandle);
-                hookHandle = IntPtr.Zero;
+            if (mouseHookHandle != IntPtr.Zero) {
+                UnhookWindowsHookEx(mouseHookHandle);
+                mouseHookHandle = IntPtr.Zero;
+            }
+            if (kbdHookHandle != IntPtr.Zero) {
+                UnhookWindowsHookEx(kbdHookHandle);
+                kbdHookHandle = IntPtr.Zero;
             }
             if (pumpThreadId != 0) {
                 PostThreadMessage(pumpThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             }
+        }
+
+        private void InstallMouseHookOnPumpThread() {
+            recHeldMods.Clear();
+            recLastStandaloneMod = 0;
+            recCapturedInChord = false;
+            pendingSwallowMouseUpMsg = 0;
+            pendingSwallowXButton = 0;
+            pendingUnhookAfterMouseUp = false;
+            if (mouseHookHandle == IntPtr.Zero) {
+                mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseProcDelegate, GetModuleHandle(null), 0);
+                if (mouseHookHandle == IntPtr.Zero) {
+                    Console.WriteLine("[HOOK] SetWindowsHookEx(mouse) failed err=" + Marshal.GetLastWin32Error());
+                }
+            }
+        }
+
+        private void UninstallMouseHookOnPumpThread() {
+            pendingSwallowMouseUpMsg = 0;
+            pendingSwallowXButton = 0;
+            pendingUnhookAfterMouseUp = false;
+            if (mouseHookHandle != IntPtr.Zero) {
+                UnhookWindowsHookEx(mouseHookHandle);
+                mouseHookHandle = IntPtr.Zero;
+            }
+        }
+
+        private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
+            if (nCode >= 0) {
+                int msg = wParam.ToInt32();
+                // Always pass mouse movement straight through with zero work
+                if (msg == WM_MOUSEMOVE) {
+                    return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+                }
+
+                var ms = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                bool injected = (ms.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0;
+                if (!injected) {
+                    // Swallow trailing ButtonUp of a recorded mouse click, then immediately unhook WH_MOUSE_LL
+                    if (pendingSwallowMouseUpMsg != 0 && msg == pendingSwallowMouseUpMsg) {
+                        int xbtn = (int)((ms.mouseData >> 16) & 0xFFFF);
+                        if (msg != WM_XBUTTONUP || xbtn == pendingSwallowXButton) {
+                            pendingSwallowMouseUpMsg = 0;
+                            pendingSwallowXButton = 0;
+                            if (pendingUnhookAfterMouseUp || isRecordingSlot == null || !isRecordingSlot()) {
+                                UninstallMouseHookOnPumpThread();
+                            }
+                            return (IntPtr)1;
+                        }
+                    }
+
+                    bool recordingNow = (isRecordingSlot != null && isRecordingSlot());
+                    if (recordingNow && !recCapturedInChord) {
+                        MouseAction captured = MouseAction.None;
+                        int upMsg = 0;
+                        int xbtn = 0;
+
+                        if (msg == WM_LBUTTONDOWN) { captured = MouseAction.LeftClick; upMsg = WM_LBUTTONUP; }
+                        else if (msg == WM_RBUTTONDOWN) { captured = MouseAction.RightClick; upMsg = WM_RBUTTONUP; }
+                        else if (msg == WM_MBUTTONDOWN) { captured = MouseAction.MiddleClick; upMsg = WM_MBUTTONUP; }
+                        else if (msg == WM_MOUSEWHEEL) {
+                            short delta = unchecked((short)((ms.mouseData >> 16) & 0xFFFF));
+                            if (delta > 0) captured = MouseAction.WheelUp;
+                            else if (delta < 0) captured = MouseAction.WheelDown;
+                        } else if (msg == WM_XBUTTONDOWN) {
+                            xbtn = (int)((ms.mouseData >> 16) & 0xFFFF);
+                            if (xbtn == 1) { captured = MouseAction.X1Click; upMsg = WM_XBUTTONUP; }
+                            else if (xbtn == 2) { captured = MouseAction.X2Click; upMsg = WM_XBUTTONUP; }
+                        }
+
+                        if (captured != MouseAction.None) {
+                            foreach (ushort m in recHeldMods) swallowedUntilUp.Add(m);
+                            string actionStr = InputBridge.BuildComboFromModifiersAndMouse(recHeldMods, captured);
+                            recCapturedInChord = true;
+                            recLastStandaloneMod = 0;
+                            recHeldMods.Clear();
+
+                            if (upMsg != 0) {
+                                pendingSwallowMouseUpMsg = upMsg;
+                                pendingSwallowXButton = xbtn;
+                                pendingUnhookAfterMouseUp = true;
+                            } else {
+                                // Wheel has no ButtonUp; unhook immediately
+                                UninstallMouseHookOnPumpThread();
+                            }
+
+                            if (onRecordCaptured != null) onRecordCaptured(actionStr);
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
         }
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
@@ -528,7 +825,7 @@ namespace VibeRemote {
                         return (IntPtr)1;
                     }
 
-                    // 1. Slot Hotkey Recording Mode (captures keyboard single keys & combos)
+                    // 1. Slot Hotkey Recording Mode (captures keyboard & mouse inputs)
                     bool recordingNow = (isRecordingSlot != null && isRecordingSlot());
                     if (recordingNow && !wasRecordingNow) {
                         recHeldMods.Clear();
@@ -546,12 +843,10 @@ namespace VibeRemote {
                         int vkInt = (int)vk;
                         bool openNow = (isRadialOpen != null && isRadialOpen());
 
-                        // Menu key (toggle open / close / long-press add wheel)
                         if (radialCfg.toggleVk > 0 && vkInt == radialCfg.toggleVk) {
                             return HandleRadialKeyEdge(RadialKey.Menu, isDown, isUp);
                         }
 
-                        // Home key (when open: short=next wheel, long 3s=toggle edit mode; when closed: swallow)
                         if (radialCfg.nextWheelVk > 0 && vkInt == radialCfg.nextWheelVk) {
                             if (openNow || radialCfg.swallowNextWheelWhenClosed || (heldRadialMask & (int)RadialKey.Home) != 0) {
                                 if (openNow || (heldRadialMask & (int)RadialKey.Home) != 0) {
@@ -561,7 +856,6 @@ namespace VibeRemote {
                             }
                         }
 
-                        // Arrow keys (only intercepted while radial wheel is open, or finishing release)
                         RadialKey arrowKey = 0;
                         if (vkInt == 0x26) arrowKey = RadialKey.Up;
                         else if (vkInt == 0x27) arrowKey = RadialKey.Right;
@@ -575,7 +869,6 @@ namespace VibeRemote {
                             }
                         }
 
-                        // Esc closes radial wheel when open (not recording)
                         if (vkInt == 0x1B && (openNow || (heldRadialMask & (int)RadialKey.Escape) != 0)) {
                             return HandleRadialKeyEdge(RadialKey.Escape, isDown, isUp);
                         }
@@ -611,7 +904,7 @@ namespace VibeRemote {
                     }
                 }
             }
-            return CallNextHookEx(hookHandle, nCode, wParam, lParam);
+            return CallNextHookEx(kbdHookHandle, nCode, wParam, lParam);
         }
 
         private IntPtr HandleRadialKeyEdge(RadialKey key, bool isDown, bool isUp) {
@@ -631,18 +924,15 @@ namespace VibeRemote {
         }
 
         private IntPtr HandleRecordingKey(ushort vk, int scanCode, bool isDown, bool isUp) {
-            // Ignore remote Power key during recording so accidental bumps don't bind 0xFF
             if (vk == 0xFF && (swallowPowerScanCode <= 0 || scanCode == swallowPowerScanCode)) {
                 return (IntPtr)1;
             }
 
-            // Already captured or cancelled; ignore any trailing events until worker flips recording state off
             if (recCapturedInChord) {
                 if (isDown) swallowedUntilUp.Add(vk);
                 return (IntPtr)1;
             }
 
-            // Remote Menu key aborts recording and closes the wheel
             if (radialCfg != null && radialCfg.toggleVk > 0 && vk == (ushort)radialCfg.toggleVk) {
                 if (isDown) {
                     swallowedUntilUp.Add(vk);
@@ -654,7 +944,6 @@ namespace VibeRemote {
                 return (IntPtr)1;
             }
 
-            // Bare arrow keys (no modifiers held) cancel slot editing and stay in Edit Mode
             bool isArrow = (vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28);
             if (isArrow && recHeldMods.Count == 0) {
                 if (isDown) {
@@ -666,7 +955,6 @@ namespace VibeRemote {
                 return (IntPtr)1;
             }
 
-            // Modifier keys (Ctrl / Shift / Alt / Win)
             if (InputBridge.IsModifierVk(vk)) {
                 if (isDown) {
                     swallowedUntilUp.Add(vk);
@@ -679,7 +967,6 @@ namespace VibeRemote {
                 } else if (isUp) {
                     bool hadMod = recHeldMods.Remove(vk);
                     if (hadMod && recHeldMods.Count == 0 && !recCapturedInChord && recLastStandaloneMod != 0) {
-                        // User tapped a modifier key alone (e.g. Win) and released it
                         string singleMod = InputBridge.VkToConfigToken(recLastStandaloneMod);
                         recLastStandaloneMod = 0;
                         if (onRecordCaptured != null) onRecordCaptured(singleMod);
@@ -691,7 +978,6 @@ namespace VibeRemote {
                 return (IntPtr)1;
             }
 
-            // Regular key (single key or combined with held modifiers)
             if (isDown) {
                 swallowedUntilUp.Add(vk);
                 foreach (ushort m in recHeldMods) swallowedUntilUp.Add(m);
