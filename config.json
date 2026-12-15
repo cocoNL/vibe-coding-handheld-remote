@@ -15,6 +15,8 @@
   "voice": {
     "swallowVoiceHidVk": 116,
     "swallowOnlyInConfiguredApps": true,
+    "swallowPowerKey": true,
+    "swallowPowerScanCode": 94,
     "defaultAction": {
       "mode": "mic_only",
       "hotkey": "",

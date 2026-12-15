@@ -106,12 +106,16 @@ namespace VibeRemote {
     public class VoiceConfig {
         public int swallowVoiceHidVk { get; set; }
         public bool swallowOnlyInConfiguredApps { get; set; }
+        public bool swallowPowerKey { get; set; }
+        public int swallowPowerScanCode { get; set; }
         public VoiceActionConfig defaultAction { get; set; }
         public AppVoiceRule[] apps { get; set; }
 
         public VoiceConfig() {
             swallowVoiceHidVk = 116; // VK_F5
             swallowOnlyInConfiguredApps = true;
+            swallowPowerKey = true;
+            swallowPowerScanCode = 0x5E; // HID Keyboard Power (0x66) -> PS/2 E0 5E
             defaultAction = new VoiceActionConfig();
             apps = new AppVoiceRule[0];
         }

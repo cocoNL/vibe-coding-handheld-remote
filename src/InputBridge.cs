@@ -211,6 +211,8 @@ namespace VibeRemote {
 
         private readonly int swallowVk;
         private readonly Func<bool> shouldSwallowVoiceKey;
+        private readonly bool swallowPowerKey;
+        private readonly int swallowPowerScanCode;
         private readonly bool debugKeys;
         private readonly Dictionary<int, ushort[]> keyBindings = new Dictionary<int, ushort[]>();
         private readonly Action<ushort[]> onMappedKey;
@@ -220,9 +222,11 @@ namespace VibeRemote {
         private uint pumpThreadId;
         private Thread pumpThread;
 
-        public RemoteKeyboardHook(int swallowVoiceHidVk, Func<bool> swallowPredicate, KeyMapConfig keymap, bool debugKeysMode, Action<ushort[]> mappedKeyCallback) {
+        public RemoteKeyboardHook(int swallowVoiceHidVk, Func<bool> swallowPredicate, bool blockPowerKey, int powerScanCode, KeyMapConfig keymap, bool debugKeysMode, Action<ushort[]> mappedKeyCallback) {
             swallowVk = swallowVoiceHidVk;
             shouldSwallowVoiceKey = swallowPredicate;
+            swallowPowerKey = blockPowerKey;
+            swallowPowerScanCode = powerScanCode;
             debugKeys = debugKeysMode;
             onMappedKey = mappedKeyCallback;
 
@@ -247,6 +251,7 @@ namespace VibeRemote {
                     return;
                 }
                 Console.WriteLine("[HOOK] Keyboard hook active (swallow VK=" + swallowVk +
+                                  (swallowPowerKey ? ", blockPower=true(scan=0x" + swallowPowerScanCode.ToString("X2") + ")" : "") +
                                   (keyBindings.Count > 0 ? ", keymap bindings=" + keyBindings.Count : "") + ")");
                 MSG msg;
                 while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
@@ -287,6 +292,16 @@ namespace VibeRemote {
                                           " vk=0x" + k.vkCode.ToString("X2") + " (" + k.vkCode + ")" +
                                           " scan=0x" + k.scanCode.ToString("X2") +
                                           " flags=0x" + k.flags.ToString("X2"));
+                    }
+
+                    if (swallowPowerKey && k.vkCode == 0xFF) {
+                        bool scanMatch = (swallowPowerScanCode <= 0) || ((int)k.scanCode == swallowPowerScanCode);
+                        if (scanMatch) {
+                            if (isDown) Console.WriteLine("[HOOK] Blocked remote power key (vk=0xFF, scan=0x" + k.scanCode.ToString("X2") + ", flags=0x" + k.flags.ToString("X2") + ")");
+                            return (IntPtr)1;
+                        } else if (isDown) {
+                            Console.WriteLine("[HOOK] Observed non-matching VK=0xFF (scan=0x" + k.scanCode.ToString("X2") + ", flags=0x" + k.flags.ToString("X2") + ")");
+                        }
                     }
 
                     if (swallowVk > 0 && (int)k.vkCode == swallowVk) {

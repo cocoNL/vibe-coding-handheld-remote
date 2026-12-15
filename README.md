@@ -5,7 +5,7 @@
 - 在 Antigravity / Codex 输入框聚焦状态下，**按住遥控器右上角「语音键」直接说话，松开即停**，自动复用目标软件自带的听写/语音模型将文字实时输入到输入框；说完后按遥控器中间的**「确定键」**（硬件原生发送 `Enter`）即可直接发送消息；
 - 仅在按住语音键期间临时将系统默认麦克风切到虚拟声卡，松开立刻还原原笔记本麦克风，不影响平时开会或语音通话；
 - 按需自动启停（`VibeWatcher.exe`）：**开机时不启动 `VibeRemote.exe`**，仅在「**Antigravity 或 Codex 运行中**」**且**「**遥控器蓝牙已连接**」两个条件同时满足时自动拉起托盘服务；两个软件连同后台全部退出（或遥控器断开超时）时自动优雅关闭并清理托盘图标；
-- 仅在前台窗口为配置目标软件（Antigravity / Codex）时拦截语音键附带的误触 `F5`，切回浏览器等软件按物理键盘 `F5` 刷新完全不受影响；
+- 仅在前台窗口为配置目标软件（Antigravity / Codex）时拦截语音键附带的误触 `F5`，切回浏览器等软件按物理键盘 `F5` 刷新完全不受影响；同时默认屏蔽遥控器红色电源键（`VK 0xFF / scan 0x5E`），防止误触影响电脑；
 - 纯 Windows 原生 C#（直接用系统自带 `csc.exe` 编译，免内核驱动、零外部 SDK/运行时依赖），结构清晰，预留了 `keymap` 按键映射扩展位。
 
 ---
@@ -114,6 +114,8 @@ build.bat
   "voice": {
     "swallowVoiceHidVk": 116,
     "swallowOnlyInConfiguredApps": true,
+    "swallowPowerKey": true,
+    "swallowPowerScanCode": 94,
     "defaultAction": {
       "mode": "mic_only",
       "hotkey": "",

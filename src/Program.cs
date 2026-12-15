@@ -164,6 +164,8 @@ namespace VibeRemote {
             kbdHook = new RemoteKeyboardHook(
                 config.voice.swallowVoiceHidVk,
                 swallowPredicate,
+                config.voice.swallowPowerKey,
+                config.voice.swallowPowerScanCode,
                 config.keymap,
                 debugKeys,
                 combo => workQueue.Add(new WorkItem { Kind = WorkKind.MappedCombo, Combo = combo })
