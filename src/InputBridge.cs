@@ -136,6 +136,25 @@ namespace VibeRemote {
             return MouseAction.None;
         }
 
+        private static long syntheticMouseUntilTicks;
+
+        public static bool IsSyntheticMouseActive() {
+            return DateTime.UtcNow.Ticks < Interlocked.Read(ref syntheticMouseUntilTicks);
+        }
+
+        private static void MarkSyntheticMouseActive(int ms) {
+            long until = DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(ms).Ticks;
+            Interlocked.Exchange(ref syntheticMouseUntilTicks, until);
+        }
+
+        public static bool IsMouseLeftClickAction(string combo) {
+            if (string.IsNullOrEmpty(combo)) return false;
+            ushort[] vks;
+            MouseAction ma;
+            ParseAction(combo, out vks, out ma);
+            return ma == MouseAction.LeftClick;
+        }
+
         public static bool IsScrollAction(string combo) {
             if (string.IsNullOrEmpty(combo)) return false;
             ushort[] vks;
@@ -412,17 +431,21 @@ namespace VibeRemote {
         }
 
         public static void SendMouseAction(MouseAction action) {
+            MarkSyntheticMouseActive(80);
             if (action == MouseAction.LeftClick) {
                 SendMouseEvent(MOUSEEVENTF_LEFTDOWN, 0);
                 Thread.Sleep(20);
+                MarkSyntheticMouseActive(60);
                 SendMouseEvent(MOUSEEVENTF_LEFTUP, 0);
             } else if (action == MouseAction.RightClick) {
                 SendMouseEvent(MOUSEEVENTF_RIGHTDOWN, 0);
                 Thread.Sleep(20);
+                MarkSyntheticMouseActive(60);
                 SendMouseEvent(MOUSEEVENTF_RIGHTUP, 0);
             } else if (action == MouseAction.MiddleClick) {
                 SendMouseEvent(MOUSEEVENTF_MIDDLEDOWN, 0);
                 Thread.Sleep(20);
+                MarkSyntheticMouseActive(60);
                 SendMouseEvent(MOUSEEVENTF_MIDDLEUP, 0);
             } else if (action == MouseAction.WheelUp) {
                 SendMouseEvent(MOUSEEVENTF_WHEEL, 120u);
@@ -431,10 +454,12 @@ namespace VibeRemote {
             } else if (action == MouseAction.X1Click) {
                 SendMouseEvent(MOUSEEVENTF_XDOWN, XBUTTON1);
                 Thread.Sleep(20);
+                MarkSyntheticMouseActive(60);
                 SendMouseEvent(MOUSEEVENTF_XUP, XBUTTON1);
             } else if (action == MouseAction.X2Click) {
                 SendMouseEvent(MOUSEEVENTF_XDOWN, XBUTTON2);
                 Thread.Sleep(20);
+                MarkSyntheticMouseActive(60);
                 SendMouseEvent(MOUSEEVENTF_XUP, XBUTTON2);
             }
         }

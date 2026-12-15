@@ -28,13 +28,15 @@ namespace VibeRemote {
         private readonly string baseDir;
         private readonly Action onExitRequested;
         private readonly Action onRadialCloseRequested;
+        private readonly Action<RadialDir, bool> onRadialSectorMouseEvent;
         private readonly ManualResetEventSlim readySignal = new ManualResetEventSlim(false);
         private volatile bool stopped;
 
-        public TrayIconHost(string appBaseDir, Action exitCallback, Action radialCloseCallback) {
+        public TrayIconHost(string appBaseDir, Action exitCallback, Action radialCloseCallback, Action<RadialDir, bool> radialSectorMouseCallback) {
             baseDir = appBaseDir;
             onExitRequested = exitCallback;
             onRadialCloseRequested = radialCloseCallback;
+            onRadialSectorMouseEvent = radialSectorMouseCallback;
         }
 
         public void Start() {
@@ -51,9 +53,10 @@ namespace VibeRemote {
                 Application.EnableVisualStyles();
                 invoker = new Control();
                 invoker.CreateControl();
-                radialOverlay = new RadialMenuOverlay(() => {
-                    if (onRadialCloseRequested != null) onRadialCloseRequested();
-                });
+                radialOverlay = new RadialMenuOverlay(
+                    () => { if (onRadialCloseRequested != null) onRadialCloseRequested(); },
+                    (dir, isDown) => { if (onRadialSectorMouseEvent != null) onRadialSectorMouseEvent(dir, isDown); }
+                );
 
                 iconConnecting = CreateBadgeIcon(Color.FromArgb(148, 163, 184)); // gray
                 iconReady = CreateBadgeIcon(Color.FromArgb(34, 197, 94));       // green

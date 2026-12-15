@@ -164,7 +164,14 @@ namespace VibeRemote {
                     CleanupAndRestore();
                     Environment.Exit(0);
                 },
-                () => workQueue.Add(new WorkItem { Kind = WorkKind.RadialKeyEvent, RKey = RadialKey.Escape, IsDown = true })
+                () => workQueue.Add(new WorkItem { Kind = WorkKind.RadialKeyEvent, RKey = RadialKey.Escape, IsDown = true }),
+                (dir, isDown) => {
+                    RadialKey rk = RadialKey.Up;
+                    if (dir == RadialDir.Right) rk = RadialKey.Right;
+                    else if (dir == RadialDir.Down) rk = RadialKey.Down;
+                    else if (dir == RadialDir.Left) rk = RadialKey.Left;
+                    workQueue.Add(new WorkItem { Kind = WorkKind.RadialKeyEvent, RKey = rk, IsDown = isDown });
+                }
             );
             trayIcon.Start();
 

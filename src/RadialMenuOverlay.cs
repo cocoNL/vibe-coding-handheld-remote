@@ -52,10 +52,17 @@ namespace VibeRemote {
         public bool HoverGuideToggle;
         public bool HoverClose;
         public bool HoverResize;
+        public RadialDir HoverSector;
+        public RadialDir PressedSector;
         public RectangleF MinimizeBtnRect;
         public RectangleF MiniBadgeRect;
         public RectangleF CloseBtnRect;
         public RectangleF ResizeBtnRect;
+
+        public OverlayUiState() {
+            HoverSector = RadialDir.None;
+            PressedSector = RadialDir.None;
+        }
     }
 
     // Per-Monitor HiDPI, non-activating Liquid Glass radial wheel HUD.
@@ -129,6 +136,7 @@ namespace VibeRemote {
         const float MaxZoom = 1.45f;
 
         private readonly Action onCloseRequested;
+        private readonly Action<RadialDir, bool> onSectorMouseEvent;
 
         private Bitmap cachedBlurredBackdrop;
         private bool cachedIsLightBg = true;
@@ -146,6 +154,8 @@ namespace VibeRemote {
         private bool hoverGuideToggle;
         private bool hoverClose;
         private bool hoverResize;
+        private RadialDir hoverSector = RadialDir.None;
+        private RadialDir pressedSector = RadialDir.None;
         private RectangleF currentMinimizeBtnRect = RectangleF.Empty;
         private RectangleF currentMiniBadgeRect = RectangleF.Empty;
         private RectangleF currentCloseBtnRect = RectangleF.Empty;
@@ -166,8 +176,9 @@ namespace VibeRemote {
         private double resizeStartDiagDist;
         private DateTime lastResizeRenderUtc = DateTime.MinValue;
 
-        public RadialMenuOverlay(Action closeCallback) {
+        public RadialMenuOverlay(Action closeCallback, Action<RadialDir, bool> sectorMouseCallback) {
             onCloseRequested = closeCallback;
+            onSectorMouseEvent = sectorMouseCallback;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -217,6 +228,27 @@ namespace VibeRemote {
             return !currentMinimizeBtnRect.IsEmpty && currentMinimizeBtnRect.Contains(px, py);
         }
 
+        // Hit-test the 4 ring sectors ONLY in Normal Mode (not Edit Mode, not Recording).
+        private RadialDir HitTestNormalSector(float px, float py) {
+            if (lastViewState == null || lastViewState.IsEditMode || lastViewState.RecordingDir != RadialDir.None) {
+                return RadialDir.None;
+            }
+            float cx = LogicalWheelCx * currentScale;
+            float cy = LogicalWheelCy * currentScale;
+            float innerR = LogicalInnerR * currentScale;
+            float outerR = LogicalOuterR * currentScale;
+            float dx = px - cx;
+            float dy = py - cy;
+            float distSq = dx * dx + dy * dy;
+            if (distSq <= innerR * innerR || distSq > outerR * outerR) {
+                return RadialDir.None;
+            }
+            if (Math.Abs(dx) >= Math.Abs(dy)) {
+                return dx >= 0f ? RadialDir.Right : RadialDir.Left;
+            }
+            return dy < 0f ? RadialDir.Up : RadialDir.Down;
+        }
+
         protected override void WndProc(ref Message m) {
             if (m.Msg == WM_MOUSEACTIVATE) {
                 m.Result = (IntPtr)MA_NOACTIVATE;
@@ -224,8 +256,12 @@ namespace VibeRemote {
             }
 
             if (m.Msg == WM_NCHITTEST) {
-                if (isDragging || isResizing) {
+                if (isDragging || isResizing || pressedSector != RadialDir.None) {
                     m.Result = (IntPtr)HTCLIENT;
+                    return;
+                }
+                if (InputBridge.IsSyntheticMouseActive()) {
+                    m.Result = (IntPtr)HTTRANSPARENT;
                     return;
                 }
                 if (lastViewState == null || lastViewState.RecordingDir != RadialDir.None) {
@@ -242,7 +278,8 @@ namespace VibeRemote {
                 if (IsPointInCenterHub(px, py) ||
                     IsPointInCloseBtn(px, py) ||
                     IsPointInResizeBtn(px, py) ||
-                    IsPointInGuideToggle(px, py)) {
+                    IsPointInGuideToggle(px, py) ||
+                    HitTestNormalSector(px, py) != RadialDir.None) {
                     m.Result = (IntPtr)HTCLIENT;
                 } else {
                     m.Result = (IntPtr)HTTRANSPARENT;
@@ -274,7 +311,7 @@ namespace VibeRemote {
                     m.Result = (IntPtr)1;
                     return;
                 }
-                if (IsPointInCloseBtn(px, py) || IsPointInGuideToggle(px, py)) {
+                if (IsPointInCloseBtn(px, py) || IsPointInGuideToggle(px, py) || HitTestNormalSector(px, py) != RadialDir.None) {
                     Cursor.Current = Cursors.Hand;
                     m.Result = (IntPtr)1;
                     return;
@@ -310,28 +347,33 @@ namespace VibeRemote {
             bool inResize = !inCenter && IsPointInResizeBtn(e.X, e.Y);
             bool inClose = !inCenter && !inResize && IsPointInCloseBtn(e.X, e.Y);
             bool inToggle = !inCenter && !inResize && !inClose && IsPointInGuideToggle(e.X, e.Y);
+            RadialDir inSector = (!inCenter && !inResize && !inClose && !inToggle) ? HitTestNormalSector(e.X, e.Y) : RadialDir.None;
 
             if (inCenter) Cursor = Cursors.SizeAll;
             else if (inResize) Cursor = Cursors.SizeNESW;
-            else if (inClose || inToggle) Cursor = Cursors.Hand;
+            else if (inClose || inToggle || inSector != RadialDir.None) Cursor = Cursors.Hand;
             else Cursor = Cursors.Default;
 
-            if (inCenter != hoverCenter || inResize != hoverResize || inClose != hoverClose || inToggle != hoverGuideToggle) {
+            if (inCenter != hoverCenter || inResize != hoverResize || inClose != hoverClose ||
+                inToggle != hoverGuideToggle || inSector != hoverSector) {
                 hoverCenter = inCenter;
                 hoverResize = inResize;
                 hoverClose = inClose;
                 hoverGuideToggle = inToggle;
+                hoverSector = inSector;
                 RedrawCurrent();
             }
         }
 
         protected override void OnMouseLeave(EventArgs e) {
             base.OnMouseLeave(e);
-            if (!isDragging && !isResizing && (hoverCenter || hoverResize || hoverClose || hoverGuideToggle)) {
+            if (!isDragging && !isResizing && pressedSector == RadialDir.None &&
+                (hoverCenter || hoverResize || hoverClose || hoverGuideToggle || hoverSector != RadialDir.None)) {
                 hoverCenter = false;
                 hoverResize = false;
                 hoverClose = false;
                 hoverGuideToggle = false;
+                hoverSector = RadialDir.None;
                 Cursor = Cursors.Default;
                 RedrawCurrent();
             }
@@ -341,9 +383,11 @@ namespace VibeRemote {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left || lastViewState == null) return;
             if (lastViewState.RecordingDir != RadialDir.None) return;
+            if (InputBridge.IsSyntheticMouseActive()) return;
 
             if (IsPointInCloseBtn(e.X, e.Y)) {
                 hoverClose = false;
+                hoverSector = RadialDir.None;
                 if (onCloseRequested != null) onCloseRequested();
                 return;
             }
@@ -351,6 +395,7 @@ namespace VibeRemote {
             if (IsPointInResizeBtn(e.X, e.Y)) {
                 isResizing = true;
                 hoverResize = true;
+                hoverSector = RadialDir.None;
                 Point cur = Cursor.Position;
                 resizeAnchorScreenX = Left + AnchorLogicalX * currentScale;
                 resizeAnchorScreenY = Top + AnchorLogicalY * currentScale;
@@ -366,6 +411,7 @@ namespace VibeRemote {
             if (IsPointInCenterHub(e.X, e.Y)) {
                 isDragging = true;
                 hoverCenter = true;
+                hoverSector = RadialDir.None;
                 dragStartMouseScreen = Cursor.Position;
                 dragStartWindowPos = Location;
                 Capture = true;
@@ -380,7 +426,23 @@ namespace VibeRemote {
                     normalGuideMinimized = !normalGuideMinimized;
                 }
                 hoverGuideToggle = false;
+                hoverSector = RadialDir.None;
                 RedrawCurrent();
+                return;
+            }
+
+            // Normal Mode: clicking any sector directly executes that sector's bound key/action
+            RadialDir hitSector = HitTestNormalSector(e.X, e.Y);
+            if (hitSector != RadialDir.None) {
+                RadialSlotConfig slot = (lastViewState.Wheel != null) ? lastViewState.Wheel.GetSlot((int)hitSector) : null;
+                bool isLeftClickBinding = (slot != null && InputBridge.IsMouseLeftClickAction(slot.hotkey));
+                hoverSector = hitSector;
+                if (!isLeftClickBinding) {
+                    pressedSector = hitSector;
+                    Capture = true;
+                }
+                RedrawCurrent();
+                if (onSectorMouseEvent != null) onSectorMouseEvent(hitSector, true);
             }
         }
 
@@ -405,6 +467,25 @@ namespace VibeRemote {
                 hasCustomPosition = true;
                 customWindowPos = Location;
                 RefreshBackdropAtCurrentPosition();
+                return;
+            }
+            if (pressedSector != RadialDir.None && e.Button == MouseButtons.Left) {
+                RadialDir released = pressedSector;
+                pressedSector = RadialDir.None;
+                Capture = false;
+                hoverSector = HitTestNormalSector(e.X, e.Y);
+                RedrawCurrent();
+                if (onSectorMouseEvent != null) onSectorMouseEvent(released, false);
+            }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e) {
+            base.OnMouseCaptureChanged(e);
+            if (pressedSector != RadialDir.None && !Capture) {
+                RadialDir released = pressedSector;
+                pressedSector = RadialDir.None;
+                RedrawCurrent();
+                if (onSectorMouseEvent != null) onSectorMouseEvent(released, false);
             }
         }
 
@@ -462,7 +543,9 @@ namespace VibeRemote {
                 HoverCenter = hoverCenter,
                 HoverGuideToggle = hoverGuideToggle,
                 HoverClose = hoverClose,
-                HoverResize = hoverResize
+                HoverResize = hoverResize,
+                HoverSector = hoverSector,
+                PressedSector = pressedSector
             };
             using (var bmp = RenderGlassBitmap(lastViewState, cachedBlurredBackdrop, cachedIsLightBg, currentScale, ui)) {
                 currentMinimizeBtnRect = ui.MinimizeBtnRect;
@@ -477,11 +560,18 @@ namespace VibeRemote {
             if (!IsHandleCreated) CreateHandle();
             lastViewState = state;
 
+            if (state == null || state.IsEditMode || state.RecordingDir != RadialDir.None) {
+                hoverSector = RadialDir.None;
+                pressedSector = RadialDir.None;
+            }
+
             if (freshOpen || cachedBlurredBackdrop == null) {
                 hoverCenter = false;
                 hoverGuideToggle = false;
                 hoverClose = false;
                 hoverResize = false;
+                hoverSector = RadialDir.None;
+                pressedSector = RadialDir.None;
                 isDragging = false;
                 isResizing = false;
                 HideWheel();
@@ -500,6 +590,8 @@ namespace VibeRemote {
             hoverGuideToggle = false;
             hoverClose = false;
             hoverResize = false;
+            hoverSector = RadialDir.None;
+            pressedSector = RadialDir.None;
             if (IsHandleCreated) {
                 ShowWindow(Handle, SW_HIDE);
             }
@@ -772,7 +864,8 @@ namespace VibeRemote {
                         bool hasAction = (slot != null && !string.IsNullOrEmpty(slot.hotkey));
                         bool isRecordingThis = ((int)st.RecordingDir == dir);
                         bool isClearingThis = (st.HoldKind == HoldActionKind.ClearSlot && (int)st.HoldDir == dir && st.HoldProgress > 0f);
-                        bool isHighlighted = ((int)st.HighlightDir == dir);
+                        bool isHighlighted = ((int)st.HighlightDir == dir) || (!st.IsEditMode && (int)ui.PressedSector == dir);
+                        bool isHovered = (!st.IsEditMode && st.RecordingDir == RadialDir.None && (int)ui.HoverSector == dir);
 
                         using (var secPath = CreateRingSector(cx, cy, innerR + 1.5f * scale, outerR - 1.5f * scale, startAngles[dir], 90f)) {
                             if (isClearingThis) {
@@ -785,8 +878,14 @@ namespace VibeRemote {
                                     g.FillPath(br, secPath);
                                 }
                             } else if (isHighlighted) {
-                                Color c1 = hasAction ? Color.FromArgb(205, 14, 165, 233) : Color.FromArgb(120, 148, 163, 184);
-                                Color c2 = hasAction ? Color.FromArgb(220, 37, 99, 235) : Color.FromArgb(140, 100, 116, 139);
+                                Color c1 = hasAction ? Color.FromArgb(215, 14, 165, 233) : Color.FromArgb(145, 56, 189, 248);
+                                Color c2 = hasAction ? Color.FromArgb(232, 29, 78, 216) : Color.FromArgb(165, 37, 99, 235);
+                                using (var br = new LinearGradientBrush(diskRect, c1, c2, 45f)) {
+                                    g.FillPath(br, secPath);
+                                }
+                            } else if (isHovered) {
+                                Color c1 = hasAction ? Color.FromArgb(168, 56, 189, 248) : Color.FromArgb(120, 96, 165, 250);
+                                Color c2 = hasAction ? Color.FromArgb(192, 37, 99, 235) : Color.FromArgb(140, 59, 130, 246);
                                 using (var br = new LinearGradientBrush(diskRect, c1, c2, 45f)) {
                                     g.FillPath(br, secPath);
                                 }
@@ -929,8 +1028,9 @@ namespace VibeRemote {
                         bool hasAction = (slot != null && !string.IsNullOrEmpty(slot.hotkey));
                         bool isRecordingThis = ((int)st.RecordingDir == dir);
                         bool isClearingThis = (st.HoldKind == HoldActionKind.ClearSlot && (int)st.HoldDir == dir && st.HoldProgress > 0f);
-                        bool isHighlighted = ((int)st.HighlightDir == dir);
-                        bool activeWhite = isRecordingThis || isClearingThis || isHighlighted;
+                        bool isHighlighted = ((int)st.HighlightDir == dir) || (!st.IsEditMode && (int)ui.PressedSector == dir);
+                        bool isHovered = (!st.IsEditMode && st.RecordingDir == RadialDir.None && (int)ui.HoverSector == dir);
+                        bool activeWhite = isRecordingThis || isClearingThis || isHighlighted || isHovered;
 
                         string mainText;
                         string subHint = "";
@@ -1322,7 +1422,7 @@ namespace VibeRemote {
             } else {
                 title = "操作提示";
                 rows = new string[,] {
-                    { "方向键", "触发绑定（滚轮可连滚）" },
+                    { "方向键 / 点击", "触发绑定（滚轮可连滚）" },
                     { "短按主页键", "切换下一个轮盘" },
                     { "长按主页 " + holdStr, "进入编辑模式" },
                     { "短按菜单键", "关闭轮盘" },
