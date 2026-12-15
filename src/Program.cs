@@ -286,8 +286,6 @@ namespace VibeRemote {
         }
 
         static void HandleVoiceStart() {
-            if (radialController != null && radialController.IsOpen) radialController.Close();
-
             activeProcessName = InputBridge.GetForegroundProcessName();
             activeVoiceAction = micOnlyOverride
                 ? new VoiceActionConfig { mode = "mic_only", hotkey = "" }
