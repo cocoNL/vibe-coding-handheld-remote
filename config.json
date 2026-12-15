@@ -1,6 +1,9 @@
 {
   "device": {
-    "nameKeywords": ["小米蓝牙语音遥控器", "MI RC"],
+    "nameKeywords": [
+      "小米蓝牙语音遥控器",
+      "MI RC"
+    ],
     "macAddress": ""
   },
   "audio": {
@@ -44,7 +47,11 @@
     ]
   },
   "watcher": {
-    "targetProcesses": ["Antigravity", "ChatGPT", "Codex"],
+    "targetProcesses": [
+      "Antigravity",
+      "ChatGPT",
+      "Codex"
+    ],
     "pollIntervalMs": 2000,
     "disconnectGraceMs": 15000
   },
@@ -67,19 +74,35 @@
     "swallowNextWheelWhenClosed": true,
     "closeAfterSelect": false,
     "flashMs": 150,
-    "longPressMs": 3000,
+    "longPressMs": 1500,
     "wheels": [
       {
-        "up":    { "hotkey": "LCTRL+A" },
-        "right": { "hotkey": "LCTRL+C" },
-        "down":  { "hotkey": "LCTRL+V" },
-        "left":  { "hotkey": "LCTRL+Z" }
+        "up": {
+          "hotkey": "LCTRL+A"
+        },
+        "right": {
+          "hotkey": "LCTRL+C"
+        },
+        "down": {
+          "hotkey": "LCTRL+V"
+        },
+        "left": {
+          "hotkey": "LCTRL+Z"
+        }
       },
       {
-        "up":    { "hotkey": "LCTRL+X" },
-        "right": { "hotkey": "LCTRL+Y" },
-        "down":  { "hotkey": "LCTRL+S" },
-        "left":  { "hotkey": "" }
+        "up": {
+          "hotkey": "LCTRL+X"
+        },
+        "right": {
+          "hotkey": "LCTRL+Y"
+        },
+        "down": {
+          "hotkey": "LCTRL+S"
+        },
+        "left": {
+          "hotkey": ""
+        }
       }
     ]
   }

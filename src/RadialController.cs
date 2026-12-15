@@ -310,7 +310,7 @@ namespace VibeRemote {
                     return;
                 }
 
-                int longMs = (config.radialMenu != null && config.radialMenu.longPressMs > 0) ? config.radialMenu.longPressMs : 3000;
+                int longMs = (config.radialMenu != null && config.radialMenu.longPressMs > 0) ? config.radialMenu.longPressMs : 1500;
                 double elapsedMs = (DateTime.UtcNow - activeHoldStartUtc).TotalMilliseconds;
 
                 // Determine whether visual progress should be shown for ClearSlot / AddWheel
@@ -323,7 +323,7 @@ namespace VibeRemote {
                 }
 
                 if (elapsedMs < longMs) {
-                    double showThresholdMs = Math.Min(350.0, longMs * 0.25);
+                    double showThresholdMs = Math.Min(240.0, longMs * 0.20);
                     if (elapsedMs >= showThresholdMs && canShowProgress) {
                         activeHoldProgress = (float)Math.Min(0.99, (elapsedMs - showThresholdMs) / Math.Max(1.0, longMs - showThresholdMs));
                         RenderLocked(false);
@@ -510,9 +510,16 @@ namespace VibeRemote {
                 HoldKind = activeHoldProgress > 0f ? activeHoldKind : HoldActionKind.None,
                 HoldDir = activeHoldDir,
                 HoldProgress = activeHoldProgress,
+                LongPressSecText = FormatLongPressSec(),
                 ToastText = toastText
             };
             trayIcon.ShowRadialState(st, freshOpen);
+        }
+
+        private string FormatLongPressSec() {
+            int ms = (config.radialMenu != null && config.radialMenu.longPressMs > 0) ? config.radialMenu.longPressMs : 1500;
+            double sec = ms / 1000.0;
+            return (Math.Abs(sec - Math.Round(sec)) < 0.01) ? ((int)Math.Round(sec)).ToString() + "s" : sec.ToString("0.0") + "s";
         }
 
         private static RadialDir KeyToDir(RadialKey key) {

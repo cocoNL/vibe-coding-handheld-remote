@@ -34,6 +34,7 @@ namespace VibeRemote {
         public HoldActionKind HoldKind;
         public RadialDir HoldDir;
         public float HoldProgress; // 0..1
+        public string LongPressSecText;
         public string ToastText;
 
         public RadialViewState() {
@@ -41,6 +42,7 @@ namespace VibeRemote {
             RecordingDir = RadialDir.None;
             HoldDir = RadialDir.None;
             HoldKind = HoldActionKind.None;
+            LongPressSecText = "1.5s";
         }
     }
 
@@ -85,20 +87,23 @@ namespace VibeRemote {
             IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
             IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
 
-        const float LogicalW = 420f;
-        const float LogicalH = 500f;
+        // Wheel centered at LogicalWheelCx; right side hosts the translucent Liquid Glass guide card
+        const float LogicalWheelCx = 200f;
+        const float LogicalWheelCy = 192f;
+        const float LogicalW = 684f;
+        const float LogicalH = 456f;
 
         private Bitmap cachedBlurredBackdrop;
         private bool cachedIsLightBg = true;
         private float currentScale = 1.0f;
-        private int physW = 420;
-        private int physH = 500;
+        private int physW = 684;
+        private int physH = 456;
 
         public RadialMenuOverlay() {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(420, 500);
+            Size = new Size(684, 456);
             TopMost = true;
         }
 
@@ -170,8 +175,13 @@ namespace VibeRemote {
             physH = (int)Math.Round(LogicalH * scale);
             Size = new Size(physW, physH);
 
-            int x = area.Left + (area.Width - physW) / 2;
+            // Center the circular wheel itself dead-center on the active screen;
+            // the Liquid Glass guide card floats gracefully to its right.
+            int wheelCenterOffsetX = (int)Math.Round(LogicalWheelCx * scale);
+            int x = area.Left + (area.Width / 2) - wheelCenterOffsetX;
             int y = area.Top + (area.Height - physH) / 2;
+            if (x + physW > area.Right - 8) x = area.Right - physW - 8;
+            if (x < area.Left + 8) x = area.Left + 8;
             Location = new Point(x, y);
         }
 
@@ -322,8 +332,8 @@ namespace VibeRemote {
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Color.Transparent);
 
-                float cx = w / 2f;
-                float cy = 192f * scale;
+                float cx = LogicalWheelCx * scale;
+                float cy = LogicalWheelCy * scale;
                 float outerR = 168f * scale;
                 float innerR = 50f * scale;
 
@@ -612,76 +622,224 @@ namespace VibeRemote {
                     }
                 }
 
-                // 5. Bottom Liquid Glass status pill: "轮盘 1/2" + concise mode hint
-                bool showSubLine = st.IsEditMode || !string.IsNullOrEmpty(st.ToastText);
-                float pillW = showSubLine ? 316f * scale : 246f * scale;
-                float pillH = showSubLine ? 58f * scale : 44f * scale;
-                float pillX = cx - pillW / 2f;
-                float pillY = cy + outerR + 20f * scale;
-
-                using (var ps = CreateRoundedRect(pillX, pillY + 4f * scale, pillW, pillH, 22f * scale))
-                using (var psb = new SolidBrush(Color.FromArgb(isLightBg ? 32 : 70, 15, 23, 42))) {
-                    g.FillPath(psb, ps);
-                }
-
-                using (var pillPath = CreateRoundedRect(pillX, pillY, pillW, pillH, 22f * scale)) {
-                    GraphicsState savedPill = g.Save();
-                    g.SetClip(pillPath);
-                    if (frostedBackdrop != null) {
-                        g.DrawImage(frostedBackdrop, 0, 0, w, h);
-                    }
-                    using (var pillTint = new LinearGradientBrush(
-                        new PointF(pillX, pillY), new PointF(pillX, pillY + pillH),
-                        isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(135, 45, 55, 76),
-                        st.IsEditMode
-                            ? (isLightBg ? Color.FromArgb(145, 254, 240, 199) : Color.FromArgb(165, 66, 46, 20))
-                            : (isLightBg ? Color.FromArgb(120, 214, 234, 255) : Color.FromArgb(158, 20, 27, 42)))) {
-                        g.FillRectangle(pillTint, pillX, pillY, pillW, pillH);
-                    }
-                    g.Restore(savedPill);
-
-                    Color pillRimCol = st.IsEditMode
-                        ? Color.FromArgb(220, 245, 158, 11)
-                        : (isLightBg ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255));
-                    using (var pillRim = new Pen(pillRimCol, 1.8f * scale))
-                    using (var pillHair = new Pen(isLightBg ? Color.FromArgb(45, 15, 23, 42) : Color.FromArgb(80, 0, 0, 0), 1.0f * scale)) {
-                        g.DrawPath(pillRim, pillPath);
-                        g.DrawPath(pillHair, pillPath);
-                    }
-                }
-
+                // 5. Clean single-line bottom Liquid Glass pill ("轮盘 1/2" / "编辑模式 · 轮盘 1/2" / Toast)
+                bool hasToast = !string.IsNullOrEmpty(st.ToastText);
                 string wheelLabel = "轮盘 " + (st.WheelIndex + 1) + "/" + Math.Max(1, st.WheelCount);
-                string mainFooter = st.IsEditMode
-                    ? (st.RecordingDir != RadialDir.None ? ("录制中  ·  " + wheelLabel) : ("编辑模式  ·  " + wheelLabel))
-                    : (st.WheelCount > 1 ? (wheelLabel + "  ·  主页切换") : wheelLabel);
-
-                string subFooter = "";
-                if (!string.IsNullOrEmpty(st.ToastText)) {
-                    subFooter = st.ToastText;
+                string pillText;
+                if (hasToast) {
+                    pillText = st.ToastText;
                 } else if (st.RecordingDir != RadialDir.None) {
-                    subFooter = "按键盘单键/组合键绑定 · 按方向键取消";
+                    pillText = "录制中  ·  " + wheelLabel;
                 } else if (st.IsEditMode) {
-                    subFooter = st.CanAddWheel
-                        ? "短按方向录制 · 长按方向清除 · 长按菜单新增"
-                        : "短按方向录制 · 长按方向清除 · 长按主页退出";
+                    pillText = "编辑模式  ·  " + wheelLabel;
+                } else {
+                    pillText = wheelLabel;
                 }
 
-                using (var fMain = new Font("Microsoft YaHei UI", 16f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var fSub = new Font("Microsoft YaHei UI", 12f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var bMain = new SolidBrush(isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252)))
-                using (var bSub = new SolidBrush(st.IsEditMode
-                    ? (isLightBg ? Color.FromArgb(220, 146, 64, 14) : Color.FromArgb(230, 253, 224, 71))
-                    : (isLightBg ? Color.FromArgb(200, 51, 65, 85) : Color.FromArgb(210, 203, 213, 225)))) {
-                    if (showSubLine) {
-                        DrawCentered(g, mainFooter, fMain, bMain, cx, pillY + 20f * scale);
-                        DrawCentered(g, subFooter, fSub, bSub, cx, pillY + 42f * scale);
-                    } else {
-                        DrawCentered(g, mainFooter, fMain, bMain, cx, pillY + pillH / 2f);
+                float pillH = 44f * scale;
+                float pillY = cy + outerR + 20f * scale;
+                using (var fMain = new Font("Microsoft YaHei UI", 16f * scale, FontStyle.Bold, GraphicsUnit.Pixel)) {
+                    SizeF pts = g.MeasureString(pillText, fMain);
+                    float pillW = Math.Max(156f * scale, Math.Min(336f * scale, pts.Width + 44f * scale));
+                    float pillX = cx - pillW / 2f;
+
+                    using (var ps = CreateRoundedRect(pillX, pillY + 4f * scale, pillW, pillH, pillH / 2f))
+                    using (var psb = new SolidBrush(Color.FromArgb(isLightBg ? 32 : 70, 15, 23, 42))) {
+                        g.FillPath(psb, ps);
+                    }
+
+                    using (var pillPath = CreateRoundedRect(pillX, pillY, pillW, pillH, pillH / 2f)) {
+                        GraphicsState savedPill = g.Save();
+                        g.SetClip(pillPath);
+                        if (frostedBackdrop != null) {
+                            g.DrawImage(frostedBackdrop, 0, 0, w, h);
+                        }
+                        using (var pillTint = new LinearGradientBrush(
+                            new PointF(pillX, pillY), new PointF(pillX, pillY + pillH),
+                            isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(135, 45, 55, 76),
+                            st.IsEditMode
+                                ? (isLightBg ? Color.FromArgb(145, 254, 240, 199) : Color.FromArgb(165, 66, 46, 20))
+                                : (isLightBg ? Color.FromArgb(120, 214, 234, 255) : Color.FromArgb(158, 20, 27, 42)))) {
+                            g.FillRectangle(pillTint, pillX, pillY, pillW, pillH);
+                        }
+                        g.Restore(savedPill);
+
+                        Color pillRimCol = st.IsEditMode
+                            ? Color.FromArgb(220, 245, 158, 11)
+                            : (isLightBg ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255));
+                        using (var pillRim = new Pen(pillRimCol, 1.8f * scale))
+                        using (var pillHair = new Pen(isLightBg ? Color.FromArgb(45, 15, 23, 42) : Color.FromArgb(80, 0, 0, 0), 1.0f * scale)) {
+                            g.DrawPath(pillRim, pillPath);
+                            g.DrawPath(pillHair, pillPath);
+                        }
+                    }
+
+                    using (var bMain = new SolidBrush(isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252))) {
+                        DrawCentered(g, pillText, fMain, bMain, cx, pillY + pillH / 2f);
                     }
                 }
+
+                // 6. Right-side Liquid Glass Guide Card (mode-specific rules & hints)
+                DrawSideGuideCard(g, st, frostedBackdrop, w, h, cx + outerR + 22f * scale, cy, scale, isLightBg);
             }
 
             return bmp;
+        }
+
+        private static void DrawSideGuideCard(
+            Graphics g, RadialViewState st, Bitmap frostedBackdrop, int canvasW, int canvasH,
+            float cardX, float wheelCy, float scale, bool isLightBg) {
+
+            string holdStr = string.IsNullOrEmpty(st.LongPressSecText) ? "1.5s" : st.LongPressSecText;
+            string title;
+            string[,] rows;
+            string footNote = "";
+
+            if (st.RecordingDir != RadialDir.None) {
+                title = "正在录制分区按键";
+                rows = new string[,] {
+                    { "键盘按键", "录制单键 / 组合键" },
+                    { "任一方向键", "取消该分区编辑" },
+                    { "菜单键", "关闭轮盘" }
+                };
+                footNote = "录制完成后自动保存并留在编辑模式";
+            } else if (st.IsEditMode) {
+                title = "编辑模式规则";
+                rows = new string[,] {
+                    { "短按方向键", "录制该分区按键" },
+                    { "长按方向 " + holdStr, "清除该分区按键" },
+                    { "短按主页键", "循环切换轮盘" },
+                    { "长按主页 " + holdStr, "退出编辑模式" },
+                    { "短按菜单键", "关闭轮盘" },
+                    { "长按菜单 " + holdStr, "新增轮盘（需填满）" }
+                };
+                footNote = "空新轮盘离开时自动删除";
+            } else {
+                title = "操作提示";
+                rows = new string[,] {
+                    { "方向键", "触发快捷键（可连按）" },
+                    { "短按主页键", "切换下一个轮盘" },
+                    { "长按主页 " + holdStr, "进入编辑模式" },
+                    { "短按菜单键", "关闭轮盘" }
+                };
+            }
+
+            int rowCount = rows.GetLength(0);
+            float cardW = 278f * scale;
+            float padX = 18f * scale;
+            float padY = 16f * scale;
+            float titleH = 28f * scale;
+            float rowH = 31f * scale;
+            float footH = string.IsNullOrEmpty(footNote) ? 0f : 26f * scale;
+            float cardH = padY * 2f + titleH + rowCount * rowH + footH;
+            float cardY = wheelCy - cardH / 2f;
+            float radius = 20f * scale;
+
+            // Soft card shadow
+            for (int i = 3; i >= 1; i--) {
+                float exp = i * 2.5f * scale;
+                using (var sp = CreateRoundedRect(cardX - exp, cardY - exp + (2f + i) * scale, cardW + exp * 2f, cardH + exp * 2f, radius + exp))
+                using (var sb = new SolidBrush(Color.FromArgb((isLightBg ? 22 : 52) / i, 15, 23, 42))) {
+                    g.FillPath(sb, sp);
+                }
+            }
+
+            // Frosted Liquid Glass card body
+            using (var cardPath = CreateRoundedRect(cardX, cardY, cardW, cardH, radius)) {
+                GraphicsState saved = g.Save();
+                g.SetClip(cardPath);
+
+                if (frostedBackdrop != null) {
+                    g.DrawImage(frostedBackdrop, 0, 0, canvasW, canvasH);
+                }
+
+                Color cTop, cBot;
+                if (st.RecordingDir != RadialDir.None) {
+                    cTop = isLightBg ? Color.FromArgb(158, 236, 253, 245) : Color.FromArgb(148, 22, 62, 52);
+                    cBot = isLightBg ? Color.FromArgb(136, 209, 250, 229) : Color.FromArgb(172, 16, 40, 36);
+                } else if (st.IsEditMode) {
+                    cTop = isLightBg ? Color.FromArgb(160, 255, 251, 235) : Color.FromArgb(148, 62, 48, 24);
+                    cBot = isLightBg ? Color.FromArgb(138, 254, 240, 199) : Color.FromArgb(172, 38, 28, 16);
+                } else {
+                    cTop = isLightBg ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(132, 42, 52, 72);
+                    cBot = isLightBg ? Color.FromArgb(120, 218, 236, 255) : Color.FromArgb(162, 18, 24, 38);
+                }
+
+                using (var tint = new LinearGradientBrush(new PointF(cardX, cardY), new PointF(cardX + cardW, cardY + cardH), cTop, cBot)) {
+                    g.FillRectangle(tint, cardX, cardY, cardW, cardH);
+                }
+
+                // Subtle top glass sheen
+                using (var sheen = new LinearGradientBrush(
+                    new PointF(cardX, cardY), new PointF(cardX, cardY + cardH * 0.45f),
+                    Color.FromArgb(isLightBg ? 105 : 45, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255))) {
+                    g.FillRectangle(sheen, cardX, cardY, cardW, cardH * 0.45f);
+                }
+
+                g.Restore(saved);
+
+                // Liquid Glass specular border
+                Color rimCol = st.RecordingDir != RadialDir.None
+                    ? Color.FromArgb(220, 16, 185, 129)
+                    : (st.IsEditMode ? Color.FromArgb(220, 245, 158, 11) : (isLightBg ? Color.FromArgb(242, 255, 255, 255) : Color.FromArgb(160, 255, 255, 255)));
+                using (var rimPen = new Pen(rimCol, 1.8f * scale))
+                using (var hairPen = new Pen(isLightBg ? Color.FromArgb(44, 15, 23, 42) : Color.FromArgb(85, 0, 0, 0), 1.0f * scale)) {
+                    g.DrawPath(rimPen, cardPath);
+                    g.DrawPath(hairPen, cardPath);
+                }
+            }
+
+            // Card text content
+            Color titleColor = st.RecordingDir != RadialDir.None
+                ? (isLightBg ? Color.FromArgb(250, 4, 120, 87) : Color.FromArgb(250, 110, 231, 183))
+                : (st.IsEditMode
+                    ? (isLightBg ? Color.FromArgb(250, 180, 83, 9) : Color.FromArgb(250, 251, 191, 36))
+                    : (isLightBg ? Color.FromArgb(250, 2, 132, 199) : Color.FromArgb(250, 56, 189, 248)));
+            Color keyTextCol = isLightBg ? Color.FromArgb(250, 15, 23, 42) : Color.FromArgb(250, 248, 250, 252);
+            Color descTextCol = isLightBg ? Color.FromArgb(230, 51, 65, 85) : Color.FromArgb(225, 203, 213, 225);
+            Color chipBg = isLightBg ? Color.FromArgb(165, 255, 255, 255) : Color.FromArgb(65, 255, 255, 255);
+            Color chipBorder = isLightBg ? Color.FromArgb(42, 15, 23, 42) : Color.FromArgb(75, 255, 255, 255);
+            Color footCol = isLightBg ? Color.FromArgb(190, 100, 116, 139) : Color.FromArgb(185, 148, 163, 184);
+
+            using (var titleFont = new Font("Microsoft YaHei UI", 15f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var chipFont = new Font("Microsoft YaHei UI", 12f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var descFont = new Font("Microsoft YaHei UI", 13f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var footFont = new Font("Microsoft YaHei UI", 11.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var titleBrush = new SolidBrush(titleColor))
+            using (var keyBrush = new SolidBrush(keyTextCol))
+            using (var descBrush = new SolidBrush(descTextCol))
+            using (var footBrush = new SolidBrush(footCol))
+            using (var sepPen = new Pen(isLightBg ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(45, 255, 255, 255), 1.0f * scale))
+            using (var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center }) {
+
+                float curY = cardY + padY;
+                g.DrawString(title, titleFont, titleBrush, new PointF(cardX + padX, curY + titleH * 0.42f), sfLeft);
+                curY += titleH;
+                g.DrawLine(sepPen, cardX + padX, curY - 3f * scale, cardX + cardW - padX, curY - 3f * scale);
+
+                float chipColW = 104f * scale;
+                for (int r = 0; r < rowCount; r++) {
+                    float rowMidY = curY + rowH / 2f;
+                    float chipH = 22f * scale;
+                    float chipY = rowMidY - chipH / 2f;
+
+                    using (var cp = CreateRoundedRect(cardX + padX, chipY, chipColW, chipH, 7f * scale))
+                    using (var cbg = new SolidBrush(chipBg))
+                    using (var cbd = new Pen(chipBorder, 1.0f * scale)) {
+                        g.FillPath(cbg, cp);
+                        g.DrawPath(cbd, cp);
+                    }
+                    DrawCentered(g, rows[r, 0], chipFont, keyBrush, cardX + padX + chipColW / 2f, rowMidY);
+                    g.DrawString(rows[r, 1], descFont, descBrush, new PointF(cardX + padX + chipColW + 10f * scale, rowMidY), sfLeft);
+                    curY += rowH;
+                }
+
+                if (!string.IsNullOrEmpty(footNote)) {
+                    curY += 4f * scale;
+                    g.DrawString("※ " + footNote, footFont, footBrush, new PointF(cardX + padX, curY + 10f * scale), sfLeft);
+                }
+            }
         }
 
         private static void DrawSoftCircleShadow(Graphics g, float cx, float cy, float r, float scale, bool isLightBg) {

@@ -48,7 +48,7 @@ namespace VibeRemote {
                 if (loaded.radialMenu.wheels[i] == null) loaded.radialMenu.wheels[i] = new RadialWheelConfig();
                 loaded.radialMenu.wheels[i].EnsureSlots();
             }
-            if (loaded.radialMenu.longPressMs <= 0) loaded.radialMenu.longPressMs = 3000;
+            if (loaded.radialMenu.longPressMs <= 0) loaded.radialMenu.longPressMs = 1500;
             return loaded;
         }
 
@@ -255,7 +255,7 @@ namespace VibeRemote {
             swallowNextWheelWhenClosed = true;
             closeAfterSelect = false;
             flashMs = 150;
-            longPressMs = 3000;
+            longPressMs = 1500;
             wheels = new RadialWheelConfig[0];
         }
     }
